@@ -45,18 +45,19 @@ Go again only takes 2 to 3 minutes.
 3. Double-click **`mixmaster-app.bat`** for the window, or **drag songs onto `drop-song-here.bat`** to process
    them with the default settings.
 
-Results go in a `<song> - mixmaster` folder next to the song:
+Results go in a `<song> - mixmaster` folder next to the song. On top there's just the one file to use and share:
 
 ```
-report.txt / report.json                  what was measured
-<song> - master -14 LUFS.wav / .mp3       stereo file, cleaned and mastered
-<song> - master -10 LUFS.wav / .mp3
-<song> - A-B original vs master.mp3
-stems/vocals.wav drums.wav bass.wav other.wav
-<song> - mix master -14 LUFS.wav / .mp3   new mix from the stems, mastered
-<song> - mix master -10 LUFS.wav / .mp3
-<song> - A-B original vs mix master.mp3
+<song> - final master (-14 LUFS).wav / .mp3   the new mix from the stems (Quick mode: the cleaned song)
+extras/
+  report.txt / report.json                    what was measured
+  <song> - mix master -10 LUFS.wav / .mp3     the other loudness level(s)
+  <song> - master -14 / -10 LUFS.wav / .mp3   the original song cleaned and mastered as it is
+  <song> - A-B original vs ....mp3            comparison clips at equal loudness
+  stems/vocals.wav drums.wav bass.wav other.wav
 ```
+
+The first `--lufs` value (or the first ticked loudness in the window) becomes the final master.
 
 The artist tag defaults to `dictature`. Set `MIXMASTER_ARTIST` to change it.
 

@@ -47,13 +47,19 @@ def test_analyze_finds_hum(tmp_path):
 def test_master_hits_targets_without_clipping(loud_song, tmp_path):
     out = tmp_path / "out"
     assert main(["master", str(loud_song), "-o", str(out), "--lufs", "-14", "-10"]) == 0
-    for t in (-14, -10):
-        for ext in ("wav", "mp3"):
-            f = out / f"loud - master {t} LUFS.{ext}"
+    files = {
+        -14: [out / f"loud - final master (-14 LUFS).{e}" for e in ("wav", "mp3")],
+        -10: [out / "extras" / f"loud - master -10 LUFS.{e}" for e in ("wav", "mp3")],
+    }
+    for t, paths in files.items():
+        for f in paths:
             m = measure(f)
             assert abs(m.integrated - t) <= 0.8, (f, m)
             assert m.true_peak <= -0.9, (f, m)
-    assert (out / "loud - A-B original vs master.mp3").exists()
+    assert (out / "extras" / "loud - A-B original vs master.mp3").exists()
+    # The song folder holds only the final master; everything else is in extras.
+    assert sorted(p.name for p in out.iterdir()) == ["extras", "loud - final master (-14 LUFS).mp3",
+                                                     "loud - final master (-14 LUFS).wav"]
     assert loud_song.exists()  # original untouched
 
 
@@ -73,7 +79,7 @@ def test_mix_from_existing_stems(tmp_path):
     rc = main(["mix", str(song), "-o", str(out), "--stems", str(stems), "--lufs", "-14", "--format", "wav",
                "--vocals", "2"])
     assert rc == 0
-    m = measure(out / "song - mix master -14 LUFS.wav")
+    m = measure(out / "song - final master (-14 LUFS).wav")
     assert abs(m.integrated + 14) <= 0.8 and m.true_peak <= -0.9
 
 
@@ -94,3 +100,13 @@ def test_ab_clip_is_level_matched(loud_song, tmp_path):
     a = measure(dst, "atrim=0:10")
     b = measure(dst, "atrim=11:21")
     assert abs(a.integrated - b.integrated) < 1.0
+
+
+def test_all_quick_mode_layout_and_mono_note(tmp_path):
+    song = make(tmp_path / "mono.wav", "0.4*sin(2*PI*220*t)+0.1*(random(0)-0.5)|0.4*sin(2*PI*220*t)+0.1*(random(0)-0.5)", 15)
+    out = tmp_path / "out"
+    assert main(["all", str(song), "-o", str(out), "--skip-stems", "--format", "mp3", "--no-ab"]) == 0
+    assert (out / "mono - final master (-14 LUFS).mp3").exists()
+    assert (out / "extras" / "mono - master -10 LUFS.mp3").exists()
+    report = (out / "extras" / "report.txt").read_text(encoding="utf-8")
+    assert "mono" in report

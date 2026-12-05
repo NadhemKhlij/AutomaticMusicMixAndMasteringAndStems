@@ -165,6 +165,9 @@ def describe(r: Report) -> list[str]:
             out.append("Low mids (120-500 Hz) are strong compared with presence (2-4 kHz): it may sound muddy.")
         if b.get("20-60", -99) < -20:
             out.append("Very little deep bass under 60 Hz.")
+    if r.stereo_correlation >= 0.99:
+        out.append("The song is mono (left and right are the same). Mastering can't add real width; a Full run "
+                   "with stems places the parts in stereo.")
     if r.stereo_correlation < 0:
         out.append("Left and right are out of phase: it will lose parts when played in mono.")
     if r.lead_in_s > 1.0:
