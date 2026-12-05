@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mixmaster"
+version = "0.1.0"
+description = "Analyze, split into stems, mix and master songs locally with ffmpeg and Demucs"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.22"]
+
+[project.optional-dependencies]
+stems = ["demucs>=4.0", "soundfile"]
+dev = ["pytest"]
+
+[project.scripts]
+mixmaster = "mixmaster.cli:main"
+
+[project.gui-scripts]
+mixmaster-app = "mixmaster.gui:main"
+
+[tool.setuptools]
+packages = ["mixmaster"]

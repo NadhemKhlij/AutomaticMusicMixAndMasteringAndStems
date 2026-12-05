@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+*- mixmaster/
+*.pyc
+_demucs_tmp/
+# keep songs and results out of the repo
+*.mp3
+*.wav
+*.flac
+*.m4a
+*.aiff
+*.ogg

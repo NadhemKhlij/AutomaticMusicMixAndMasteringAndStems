@@ -1,2 +1,122 @@
 # AutomaticMusicMixAndMasteringAndStems
-Tool to help music makers and bands cut their songs into stems and mix and master them
+
+Tool to help music makers and bands cut their songs into stems and mix and master them.
+
+`mixmaster` runs on your own computer with [FFmpeg](https://ffmpeg.org) and
+[Demucs](https://github.com/facebookresearch/demucs). Nothing is uploaded, and your original files are never changed.
+
+For each song it can:
+
+- **Analyze**: loudness (LUFS), true peak, clipping (and where), flattened wave tops, mains hum, frequency balance,
+  stereo phase, and silence at the start and end, explained in plain words.
+- **Master** the stereo file: gentle repair EQ (rumble cut, less low-mid mud, a bit of presence and air), glue
+  compression and an oversampled limiter. It makes one file per loudness target, -14 LUFS (streaming) and
+  -10 LUFS (loud) by default, with true peak kept at or under -1 dBTP, as 24-bit WAV and 320k MP3.
+- **Split into stems** (vocals, drums, bass, other) with Demucs.
+- **Mix** from the stems: EQ and compression per stem, a balance you can change (vocals +1.5 dB by default), summed
+  in 32-bit float with headroom, then mastered.
+- Make **A/B clips**: 25 s of the loudest part of the original, then the same 25 s of the new version, at the same
+  loudness, so you compare the sound and not the volume.
+
+The processing moves are deliberately moderate. Listen and adjust with `--bright`, `--low` and the stem balance
+flags.
+
+## The window
+
+![mixmaster window](docs/window.png)
+
+Double-click **`mixmaster-app.bat`**, or run `mixmaster-app`. Then:
+
+1. Add songs, or a whole folder.
+2. Pick **Full** (stems, new mix and master) or **Quick** (clean and master the song as it is), the loudness
+   (streaming -14 and/or loud -10) and the file types.
+3. Move the sliders: vocals, drums, bass, guitars/keys, brightness and low end, in dB. 0 means the default sound.
+4. Press **Go**. Progress shows in the window. **Open results** opens the output folder.
+
+Your choices are remembered for next time. Stems are reused, so after you listen, moving a slider and pressing
+Go again only takes 2 to 3 minutes.
+
+## Windows, the easy way
+
+1. Install Python 3.12 and FFmpeg once, if you don't have them:
+   `winget install -e --id Python.Python.3.12` and `winget install -e --id Gyan.FFmpeg`
+2. Double-click **`install.bat`**. It creates a `.venv` folder here with mixmaster and Demucs (about 1-2 GB with
+   PyTorch). The first time you split a song, Demucs also downloads its model from Meta's server.
+3. Double-click **`mixmaster-app.bat`** for the window, or **drag songs onto `drop-song-here.bat`** to process
+   them with the default settings.
+
+Results go in a `<song> - mixmaster` folder next to the song:
+
+```
+report.txt / report.json                  what was measured
+<song> - master -14 LUFS.wav / .mp3       stereo file, cleaned and mastered
+<song> - master -10 LUFS.wav / .mp3
+<song> - A-B original vs master.mp3
+stems/vocals.wav drums.wav bass.wav other.wav
+<song> - mix master -14 LUFS.wav / .mp3   new mix from the stems, mastered
+<song> - mix master -10 LUFS.wav / .mp3
+<song> - A-B original vs mix master.mp3
+```
+
+The artist tag defaults to `dictature`. Set `MIXMASTER_ARTIST` to change it.
+
+## Command line
+
+```
+pip install -e ".[stems]"        # or just: pip install -e .   (no stems)
+
+mixmaster analyze song.mp3
+mixmaster master  song.mp3 --lufs -14 -10 --bright 1 --low -0.5
+mixmaster stems   song.mp3
+mixmaster mix     song.mp3 --vocals 2.5 --drums 1 --other -1
+mixmaster all     song.mp3 --artist "dictature"
+```
+
+Useful options:
+
+| Option | What it does |
+| --- | --- |
+| `--lufs -14 -10` | loudness targets, one master each |
+| `--format wav mp3 flac` | output formats |
+| `--bright N` / `--low N` | N dB more (or less, if negative) presence/air or low end |
+| `--no-eq` | only compression and loudness |
+| `--dehum 50` | remove mains hum (50 Hz in Europe and Africa, 60 Hz in the Americas) |
+| `--trim` | cut silence at the start and end, with a short fade-out |
+| `--vocals/--drums/--bass/--other N` | change a stem's level in the mix by N dB |
+| `--stems DIR` | reuse stems you already have (vocals/drums/bass/other.wav) |
+| `--redo-stems` | split again even if stems already exist |
+| `--ab-start S` / `--ab-length S` | where the A/B clip starts (default: the loudest part) and how long it is (default 25 s) |
+| `--model htdemucs_ft` | slower Demucs model, slightly cleaner stems |
+| `-o DIR` | output folder |
+
+Stems are reused if they're already in the output folder. On a normal laptop CPU, a 6.5-minute song takes about
+5 minutes the first time (about 4 of them for Demucs) and 2 to 3 minutes for a remix with reused stems.
+
+## Good to know
+
+Windows:
+- If `winget install Python.Python.3.12` fails with **error 1618**, another installer is stuck. Restart the PC, or
+  use the `python` package from [nuget.org](https://www.nuget.org/packages/python): unzip it, then run
+  `set PYTHON=C:\path\to\tools\python.exe` and `install.bat` in the same window.
+- FFmpeg installed with winget isn't on PATH until you open a new terminal. mixmaster finds it in winget's folder
+  anyway.
+- Demucs may print "You are sending unauthenticated requests to the HF Hub". This is harmless.
+- Song names with spaces and brackets, like `BULL RIDING (VER.2) PT.2.mp3`, are fine.
+
+Sound:
+- If the analysis reports **flattened wave tops**, the song clipped before it was exported. Mastering hides this
+  but can't undo it, so export a WAV from your recording software, or better, the separate tracks.
+- Demucs separates what it can hear as bass. When bass is blended into guitars and kick, the bass stem can come
+  out nearly empty. The tool tells you when that happens.
+- Denoising isn't automatic, because it easily dulls guitars. The report says if the song has quiet gaps where
+  noise could be measured.
+
+## Tests
+
+```
+pip install -e ".[dev]"
+pytest
+```
+
+The tests generate short audio with FFmpeg and check loudness targets, true peak, hum and clipping detection,
+mixing, and A/B level matching.
