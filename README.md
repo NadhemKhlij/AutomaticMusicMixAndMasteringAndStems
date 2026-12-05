@@ -68,14 +68,26 @@ Useful options:
 | `--trim` | cut silence at the start and end, with a short fade-out |
 | `--vocals/--drums/--bass/--other N` | change a stem's level in the mix by N dB |
 | `--stems DIR` | reuse stems you already have (vocals/drums/bass/other.wav) |
+| `--redo-stems` | split again even if stems already exist |
+| `--ab-start S` / `--ab-length S` | where the A/B clip starts (default: the loudest part) and how long it is (default 25 s) |
 | `--model htdemucs_ft` | slower Demucs model, slightly cleaner stems |
 | `-o DIR` | output folder |
 
-Stems are reused if they're already in the output folder, so a remix with different balance only takes a minute
-or two.
+Stems are reused if they're already in the output folder. On a normal laptop CPU, a 6.5-minute song takes about
+5 minutes the first time (about 4 of them for Demucs) and 2 to 3 minutes for a remix with reused stems.
 
 ## Good to know
 
+Windows:
+- If `winget install Python.Python.3.12` fails with **error 1618**, another installer is stuck. Restart the PC, or
+  use the `python` package from [nuget.org](https://www.nuget.org/packages/python): unzip it, then run
+  `set PYTHON=C:\path\to\tools\python.exe` and `install.bat` in the same window.
+- FFmpeg installed with winget isn't on PATH until you open a new terminal. mixmaster finds it in winget's folder
+  anyway.
+- Demucs may print "You are sending unauthenticated requests to the HF Hub". This is harmless.
+- Song names with spaces and brackets, like `BULL RIDING (VER.2) PT.2.mp3`, are fine.
+
+Sound:
 - If the analysis reports **flattened wave tops**, the song clipped before it was exported. Mastering hides this
   but can't undo it, so export a WAV from your recording software, or better, the separate tracks.
 - Demucs separates what it can hear as bass. When bass is blended into guitars and kick, the bass stem can come

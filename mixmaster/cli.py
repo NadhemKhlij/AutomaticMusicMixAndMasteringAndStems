@@ -68,7 +68,7 @@ def _master(src: Path, original: Path, folder: Path, label: str, args, profile: 
     if not args.no_ab and made:
         ab = folder / f"{original.stem} - A-B original vs {label}.mp3"
         say("Making the A/B clip (original, then new, same loudness)...")
-        ab_clip(original, made[0], ab)
+        ab_clip(original, made[0], ab, start=args.ab_start, seconds=args.ab_length)
         made.append(ab)
     return made
 
@@ -88,7 +88,7 @@ def _get_stems(args, song: Path, folder: Path) -> dict[str, Path]:
             raise SystemExit(f"Could not find {', '.join(n + '.wav' for n in STEM_NAMES)} in {args.stems}")
         return stems
     stem_dir = folder / "stems"
-    stems = find_stems(stem_dir)
+    stems = None if args.redo_stems else find_stems(stem_dir)
     if stems:
         say(f"Using the stems already in {stem_dir}")
         return stems
@@ -183,6 +183,8 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--dehum", type=int, choices=[50, 60], help="remove mains hum at 50 or 60 Hz")
         sp.add_argument("--trim", action="store_true", help="cut silence at the start and end, fade out")
         sp.add_argument("--no-ab", action="store_true", help="don't make the A/B comparison clip")
+        sp.add_argument("--ab-start", type=float, help="A/B clip start in seconds (default: the loudest part)")
+        sp.add_argument("--ab-length", type=float, default=25.0, help="A/B clip length in seconds (default 25)")
         sp.add_argument("--artist", help="artist name written into the files")
 
     def stem_args(sp):
@@ -190,6 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--model", default="htdemucs", help="Demucs model (default htdemucs; htdemucs_ft is "
                         "slower and a bit cleaner)")
         sp.add_argument("--device", help="cpu or cuda (default: Demucs picks)")
+        sp.add_argument("--redo-stems", action="store_true", help="split again even if stems already exist")
 
     def balance_args(sp):
         for n in STEM_NAMES:

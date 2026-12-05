@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .audio import SAMPLE_RATE, Loudness, decode, encode, measure, render_float, run_ffmpeg
+from .audio import SAMPLE_RATE, Loudness, decode, encode, ffmpeg_bin, measure, render_float, run_ffmpeg
 
 STEM_NAMES = ("vocals", "drums", "bass", "other")
 WORKING_LUFS = -18.0  # every song is brought here first, so compressor settings act the same on any input
@@ -121,11 +121,15 @@ def master_to(prepared: Path, out_base: Path, target: float, formats: list[str],
         chain = limiter(gain)
         encode(prepared, dst, chain, title, artist)
         if fmt == "mp3":
-            # MP3 encoding raises peaks a little; pull the file down if it crossed the line.
-            tp = measure(dst).true_peak
-            if tp > MAX_TRUE_PEAK:
-                trim_db = MAX_TRUE_PEAK - tp - 0.2
+            # MP3 encoding raises peaks by about 0.5 dB; pull the file down until it's back under the line.
+            trim_db = 0.0
+            for _ in range(4):
+                tp = measure(dst).true_peak
+                if tp <= MAX_TRUE_PEAK:
+                    break
+                trim_db += MAX_TRUE_PEAK - tp - 0.2
                 encode(prepared, dst, f"{chain},volume={trim_db:.2f}dB", title, artist)
+            if trim_db:
                 res.notes.append(f"MP3 lowered by {-trim_db:.1f} dB to keep its peaks under {MAX_TRUE_PEAK} dBTP.")
         res.files.append(dst)
     res.loudness = measure(res.files[0])
@@ -144,6 +148,7 @@ def separate(src: Path, out_dir: Path, model: str = "htdemucs", device: str | No
         raise RuntimeError("Demucs is not installed. Run: pip install \"mixmaster[stems]\" "
                            "(or: pip install demucs soundfile)")
     out_dir.mkdir(parents=True, exist_ok=True)
+    ffmpeg_bin()  # fails early with install help, and puts a winget FFmpeg on PATH for Demucs
     cmd = [sys.executable, "-m", "demucs", "-n", model, "-o", str(out_dir), "--filename",
            "{stem}.{ext}"]
     if device:
@@ -176,11 +181,11 @@ def find_stems(folder: Path) -> dict[str, Path] | None:
 
 STEM_CHAINS = {
     "vocals": ["highpass=f=100:poles=2", "equalizer=f=300:t=q:w=1:g=-1.5", "equalizer=f=3500:t=q:w=1:g=1.5",
-               "acompressor=threshold=-24dB:ratio=2:attack=10:release=150:knee=4:makeup=2:detection=rms"],
+               "acompressor=threshold=-20dB:ratio=2:attack=10:release=150:knee=4:makeup=1:detection=rms"],
     "drums": ["highpass=f=28:poles=2", "equalizer=f=420:t=q:w=1:g=-1",
-              "acompressor=threshold=-20dB:ratio=2:attack=25:release=120:knee=4:makeup=1"],
+              "acompressor=threshold=-16dB:ratio=2:attack=25:release=150:knee=4:makeup=1"],
     "bass": ["highpass=f=35:poles=2", "equalizer=f=250:t=q:w=1:g=-1.5",
-             "acompressor=threshold=-22dB:ratio=3:attack=15:release=150:knee=4:makeup=1:detection=rms"],
+             "acompressor=threshold=-20dB:ratio=3:attack=15:release=200:knee=4:makeup=1:detection=rms"],
     "other": ["highpass=f=50:poles=2", "equalizer=f=275:t=q:w=1:g=-1.5", "equalizer=f=3000:t=q:w=1.2:g=-1"],
 }
 DEFAULT_BALANCE = {"vocals": 1.5, "drums": 0.0, "bass": 0.0, "other": 0.0}
@@ -202,7 +207,7 @@ def mix_stems(stems: dict[str, Path], work: Path, balance: dict[str, float] | No
         inputs += ["-i", str(p)]
         lvl = measure(p).integrated
         levels[name] = lvl
-        if lvl < -40:
+        if lvl < -35:
             notes.append(f"The {name} stem is nearly empty ({lvl:.0f} LUFS); that part is probably blended "
                          "into the other stems, so changing it has little effect.")
         chain = ",".join(STEM_CHAINS[name] + [f"volume={bal[name]:.2f}dB"])
@@ -239,6 +244,9 @@ def ab_clip(original: Path, processed: Path, dst: Path, start: float | None = No
     """Original section, 1 s of silence, same section processed; both at the same loudness."""
     if start is None:
         start = loudest_window(original, seconds)
+    duration = len(decode(original)) / SAMPLE_RATE
+    seconds = min(seconds, duration)
+    start = min(max(start, 0.0), max(duration - seconds, 0.0))
     with tempfile.TemporaryDirectory() as tmp:
         parts = []
         for i, src in enumerate((original, processed)):

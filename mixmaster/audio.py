@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import glob
+import os
 import re
 import shutil
 import subprocess
@@ -17,8 +19,21 @@ class FFmpegError(RuntimeError):
     pass
 
 
+def _winget_ffmpeg() -> str | None:
+    """winget's FFmpeg isn't on PATH until a new terminal is opened; look in its package folder."""
+    local = os.environ.get("LOCALAPPDATA")
+    if not local:
+        return None
+    hits = sorted(glob.glob(os.path.join(local, "Microsoft", "WinGet", "Packages", "Gyan.FFmpeg*", "*", "bin",
+                                         "ffmpeg.exe")))
+    return hits[-1] if hits else None
+
+
 def ffmpeg_bin() -> str:
-    path = shutil.which("ffmpeg")
+    path = shutil.which("ffmpeg") or _winget_ffmpeg()
+    if path and not shutil.which("ffmpeg"):
+        # Make it visible to child processes too (Demucs calls ffmpeg to decode MP3s).
+        os.environ["PATH"] = os.path.dirname(path) + os.pathsep + os.environ.get("PATH", "")
     if not path:
         raise FFmpegError(
             "ffmpeg was not found. Install it (Windows: `winget install -e --id Gyan.FFmpeg`, "
@@ -43,7 +58,7 @@ def decode(path: Path, sr: int = SAMPLE_RATE) -> np.ndarray:
            "-map", "0:a:0", "-f", "f32le", "-ac", "2", "-ar", str(sr), "-"]
     proc = subprocess.run(cmd, capture_output=True)
     if proc.returncode != 0:
-        raise FFmpegError(proc.stderr.decode("utf-8", "replace"))
+        raise FFmpegError(proc.stderr.decode("utf-8", "replace")[-2000:])
     return np.frombuffer(proc.stdout, dtype=np.float32).reshape(-1, 2)
 
 
@@ -57,7 +72,7 @@ class Loudness:
         return f"{self.integrated:.1f} LUFS, true peak {self.true_peak:+.1f} dBTP, range {self.lra:.1f} LU"
 
 
-_SUMMARY = re.compile(r"Summary:(.*)", re.S)
+_SUMMARY = re.compile(r".*Summary:(.*)", re.S)  # greedy: the last Summary block
 
 
 def measure(path: Path, filters: str | None = None) -> Loudness:
