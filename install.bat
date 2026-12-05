@@ -24,5 +24,5 @@ echo Using Python: %PYTHON%
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
 ".venv\Scripts\python.exe" -m pip install -e ".[stems]" || ( echo Install failed. & pause & exit /b 1 )
 echo.
-echo Done. Drag a song onto "drop-song-here.bat" to process it.
+echo Done. Double-click "mixmaster-app.bat" to open the window, or drag a song onto "drop-song-here.bat".
 pause

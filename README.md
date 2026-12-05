@@ -21,13 +21,29 @@ For each song it can:
 The processing moves are deliberately moderate. Listen and adjust with `--bright`, `--low` and the stem balance
 flags.
 
+## The window
+
+![mixmaster window](docs/window.png)
+
+Double-click **`mixmaster-app.bat`**, or run `mixmaster-app`. Then:
+
+1. Add songs, or a whole folder.
+2. Pick **Full** (stems, new mix and master) or **Quick** (clean and master the song as it is), the loudness
+   (streaming -14 and/or loud -10) and the file types.
+3. Move the sliders: vocals, drums, bass, guitars/keys, brightness and low end, in dB. 0 means the default sound.
+4. Press **Go**. Progress shows in the window. **Open results** opens the output folder.
+
+Your choices are remembered for next time. Stems are reused, so after you listen, moving a slider and pressing
+Go again only takes 2 to 3 minutes.
+
 ## Windows, the easy way
 
 1. Install Python 3.12 and FFmpeg once, if you don't have them:
    `winget install -e --id Python.Python.3.12` and `winget install -e --id Gyan.FFmpeg`
 2. Double-click **`install.bat`**. It creates a `.venv` folder here with mixmaster and Demucs (about 1-2 GB with
    PyTorch). The first time you split a song, Demucs also downloads its model from Meta's server.
-3. **Drag a song onto `drop-song-here.bat`**. You can drag several songs at once.
+3. Double-click **`mixmaster-app.bat`** for the window, or **drag songs onto `drop-song-here.bat`** to process
+   them with the default settings.
 
 Results go in a `<song> - mixmaster` folder next to the song:
 

@@ -17,5 +17,8 @@ dev = ["pytest"]
 [project.scripts]
 mixmaster = "mixmaster.cli:main"
 
+[project.gui-scripts]
+mixmaster-app = "mixmaster.gui:main"
+
 [tool.setuptools]
 packages = ["mixmaster"]
