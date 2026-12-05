@@ -116,10 +116,14 @@ class App:
         self.done_folders: list[Path] = []
 
         root.title("mixmaster: stems, mix and master")
-        root.minsize(760, 620)
+        root.minsize(780, 660)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
-        main = ttk.Frame(root, padding=12)
-        main.pack(fill="both", expand=True)
+        self.tabs = ttk.Notebook(root)
+        self.tabs.pack(fill="both", expand=True)
+        main = ttk.Frame(self.tabs, padding=12)
+        self.tabs.add(main, text="Mix & master")
+        self.split_tab = SplitTab(self)
+        self.tabs.add(self.split_tab.frame, text="Split a session")
 
         # --- Songs
         box = ttk.LabelFrame(main, text="1. Songs", padding=8)
@@ -389,6 +393,252 @@ class App:
         self.collect().save()
         self.stop()
         self.root.destroy()
+
+
+class SplitTab:
+    """Cut a long recording into songs: find them, check and edit the list, then save and describe them."""
+
+    def __init__(self, app: "App") -> None:
+        import tkinter as tk
+        from tkinter import ttk
+        self.app, self.tk, self.ttk = app, tk, ttk
+        self.frame = f = ttk.Frame(app.tabs, padding=12)
+        self.msgs: queue.Queue = queue.Queue()
+        self.busy = False
+        self.saved: list[Path] = []
+        self.folder: Path | None = None
+
+        box = ttk.LabelFrame(f, text="1. Session recording", padding=8)
+        box.pack(fill="x")
+        self.path = tk.StringVar()
+        ttk.Entry(box, textvariable=self.path).pack(side="left", fill="x", expand=True)
+        ttk.Button(box, text="Choose...", command=self.choose).pack(side="left", padx=(8, 0))
+
+        box = ttk.LabelFrame(f, text="2. Find the songs", padding=8)
+        box.pack(fill="x", pady=(10, 0))
+        self.gap_db = tk.DoubleVar(value=18.0)
+        self.min_song = tk.IntVar(value=60)
+        self.min_gap = tk.DoubleVar(value=4.0)
+        ttk.Label(box, text="Gaps are quieter than the music by").grid(row=0, column=0, sticky="w")
+        ttk.Spinbox(box, from_=6, to=40, increment=2, textvariable=self.gap_db, width=5).grid(row=0, column=1, padx=4)
+        ttk.Label(box, text="dB (lower = finds more gaps)").grid(row=0, column=2, sticky="w")
+        ttk.Label(box, text="Shortest song").grid(row=1, column=0, sticky="w")
+        ttk.Spinbox(box, from_=10, to=600, increment=10, textvariable=self.min_song, width=5).grid(row=1, column=1,
+                                                                                                   padx=4)
+        ttk.Label(box, text="s (shorter = talk, skipped)   Shortest gap").grid(row=1, column=2, sticky="w")
+        ttk.Spinbox(box, from_=1, to=30, increment=1, textvariable=self.min_gap, width=4).grid(row=1, column=3, padx=4)
+        ttk.Label(box, text="s").grid(row=1, column=4, sticky="w")
+        self.find_btn = ttk.Button(box, text="Find songs", command=self.find)
+        self.find_btn.grid(row=0, column=5, rowspan=2, padx=(20, 0))
+
+        box = ttk.LabelFrame(f, text="3. Check the list: click a song to rename it or move its cuts", padding=8)
+        box.pack(fill="both", expand=True, pady=(10, 0))
+        cols = ("n", "name", "start", "end", "length")
+        self.table = ttk.Treeview(box, columns=cols, show="headings", height=7, selectmode="browse")
+        for c, w, t in zip(cols, (40, 260, 90, 90, 80), ("#", "Name", "Start", "End", "Length")):
+            self.table.heading(c, text=t)
+            self.table.column(c, width=w, anchor="w")
+        self.table.pack(fill="both", expand=True)
+        self.table.bind("<<TreeviewSelect>>", self.on_select)
+        edit = ttk.Frame(box)
+        edit.pack(fill="x", pady=(6, 0))
+        self.e_name, self.e_start, self.e_end = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        ttk.Label(edit, text="Name").pack(side="left")
+        ttk.Entry(edit, textvariable=self.e_name, width=20).pack(side="left", padx=4)
+        ttk.Label(edit, text="Start").pack(side="left")
+        ttk.Entry(edit, textvariable=self.e_start, width=8).pack(side="left", padx=4)
+        ttk.Label(edit, text="End").pack(side="left")
+        ttk.Entry(edit, textvariable=self.e_end, width=8).pack(side="left", padx=4)
+        ttk.Button(edit, text="Update", command=self.update_row).pack(side="left", padx=4)
+        ttk.Button(edit, text="Add", command=self.add_row).pack(side="left")
+        ttk.Button(edit, text="Remove", command=self.remove_row).pack(side="left", padx=4)
+
+        bar = ttk.Frame(f)
+        bar.pack(fill="x", pady=(10, 4))
+        self.fmt = tk.StringVar(value="wav")
+        ttk.Label(bar, text="Save as").pack(side="left")
+        ttk.Combobox(bar, textvariable=self.fmt, values=("wav", "flac", "mp3"), width=5,
+                     state="readonly").pack(side="left", padx=4)
+        self.save_btn = ttk.Button(bar, text="Save songs + descriptions", command=self.save)
+        self.save_btn.pack(side="left", padx=6)
+        self.send_btn = ttk.Button(bar, text="Send to Mix & master", command=self.send, state="disabled")
+        self.send_btn.pack(side="left")
+        self.open_btn = ttk.Button(bar, text="Open folder", command=self.open, state="disabled")
+        self.open_btn.pack(side="left", padx=6)
+        self.status = ttk.Label(f, text="Choose a recording, then press Find songs. Nothing is uploaded.")
+        self.status.pack(fill="x")
+        self.out = tk.Text(f, height=8, wrap="word", state="disabled", font=("Consolas", 9))
+        self.out.pack(fill="both", expand=True, pady=(6, 0))
+        f.after(100, self.poll)
+
+    # -- helpers
+    def say(self, text: str) -> None:
+        self.out.config(state="normal")
+        self.out.insert("end", text + "\n")
+        self.out.see("end")
+        self.out.config(state="disabled")
+
+    def choose(self) -> None:
+        from tkinter import filedialog
+        p = filedialog.askopenfilename(title="Choose the session recording",
+                                       initialdir=self.app.s.last_folder or None,
+                                       filetypes=[("Audio", " ".join(f"*{e}" for e in AUDIO_TYPES)),
+                                                  ("All files", "*.*")])
+        if p:
+            self.path.set(os.path.normpath(p))
+
+    def cuts(self):
+        from .session import Cut, parse_time
+        out = []
+        for iid in self.table.get_children():
+            _n, name, start, end, _l = self.table.item(iid, "values")
+            out.append(Cut(name, parse_time(start), parse_time(end)))
+        return out
+
+    def fill(self, cuts) -> None:
+        from .session import fmt_cut, fmt_time
+        self.table.delete(*self.table.get_children())
+        for i, c in enumerate(sorted(cuts, key=lambda c: c.start), 1):
+            self.table.insert("", "end", values=(i, c.name, fmt_cut(c.start), fmt_cut(c.end), fmt_time(c.length)))
+
+    def on_select(self, _e=None) -> None:
+        sel = self.table.selection()
+        if sel:
+            _n, name, start, end, _l = self.table.item(sel[0], "values")
+            self.e_name.set(name)
+            self.e_start.set(start)
+            self.e_end.set(end)
+
+    def _edited(self):
+        from .session import Cut, parse_time
+        try:
+            start, end = parse_time(self.e_start.get()), parse_time(self.e_end.get())
+        except ValueError:
+            self.status.config(text="Times look like 4:05 or 1:04:05.5.")
+            return None
+        if end <= start:
+            self.status.config(text="The end must be after the start.")
+            return None
+        return Cut(self.e_name.get().strip() or "Song", start, end)
+
+    def update_row(self) -> None:
+        sel = self.table.selection()
+        new = self._edited()
+        if not sel or not new:
+            return
+        idx = self.table.index(sel[0])
+        cuts = self.cuts()
+        cuts[idx] = new
+        self.fill(cuts)
+
+    def add_row(self) -> None:
+        new = self._edited()
+        if new:
+            self.fill(self.cuts() + [new])
+
+    def remove_row(self) -> None:
+        sel = self.table.selection()
+        if sel:
+            self.table.delete(sel[0])
+            self.fill(self.cuts())
+
+    def set_busy(self, busy: bool) -> None:
+        self.busy = busy
+        for b in (self.find_btn, self.save_btn):
+            b.state(["disabled"] if busy else ["!disabled"])
+
+    def source(self) -> Path | None:
+        p = Path(self.path.get().strip().strip('"'))
+        if not self.path.get().strip() or not p.exists():
+            self.status.config(text="Choose the recording first.")
+            return None
+        return p
+
+    # -- work
+    def find(self) -> None:
+        src = self.source()
+        if not src or self.busy:
+            return
+        self.set_busy(True)
+        self.status.config(text="Looking for songs... (about 10 s per hour of recording)")
+        args = (src, float(self.gap_db.get()), float(self.min_gap.get()), float(self.min_song.get()))
+        threading.Thread(target=self._find, args=args, daemon=True).start()
+
+    def _find(self, src, gap_db, min_gap, min_song) -> None:
+        from .session import detect, fmt_time
+        try:
+            det = detect(src, gap_db=gap_db, min_gap=min_gap, min_song=min_song)
+            self.msgs.put(("found", det.cuts, f"{len(det.cuts)} songs found in {fmt_time(det.duration)}. "
+                                              "Check them, then press Save."))
+        except Exception as e:  # shown to the user, not swallowed
+            self.msgs.put(("error", str(e)))
+
+    def save(self) -> None:
+        src = self.source()
+        if not src or self.busy:
+            return
+        try:
+            cuts = self.cuts()
+        except ValueError as e:
+            self.status.config(text=str(e))
+            return
+        if not cuts:
+            self.status.config(text="The list is empty: press Find songs or Add.")
+            return
+        self.set_busy(True)
+        self.status.config(text=f"Saving {len(cuts)} songs...")
+        threading.Thread(target=self._save, args=(src, cuts, self.fmt.get()), daemon=True).start()
+
+    def _save(self, src, cuts, fmt) -> None:
+        from . import session as ss
+        try:
+            folder = src.parent / f"{src.stem} - songs"
+            folder.mkdir(parents=True, exist_ok=True)
+            ss.write_cuts(cuts, folder / "cuts.csv")
+            files = ss.export(src, cuts, folder, fmt=fmt)
+            self.msgs.put(("status", "Making preview clips around each cut..."))
+            ss.cut_previews(src, cuts, folder / "extras" / "cut previews")
+            descs = []
+            for i, c in enumerate(cuts, 1):
+                self.msgs.put(("status", f"Describing song {i} of {len(cuts)}..."))
+                descs.append(ss.describe(src, c))
+            txt, _ = ss.write_descriptions(descs, folder)
+            self.msgs.put(("saved", folder, files, txt.read_text(encoding="utf-8")))
+        except Exception as e:
+            self.msgs.put(("error", str(e)))
+
+    def poll(self) -> None:
+        try:
+            while True:
+                m = self.msgs.get_nowait()
+                if m[0] == "found":
+                    self.fill(m[1])
+                    self.status.config(text=m[2])
+                    self.set_busy(False)
+                elif m[0] == "status":
+                    self.status.config(text=m[1])
+                elif m[0] == "saved":
+                    _, self.folder, self.saved, text = m
+                    self.say(text)
+                    self.status.config(text=f"Saved in {self.folder.name}. Cut previews are in extras.")
+                    self.send_btn.state(["!disabled"])
+                    self.open_btn.state(["!disabled"])
+                    self.set_busy(False)
+                elif m[0] == "error":
+                    self.status.config(text="Something went wrong; see below.")
+                    self.say("error: " + m[1])
+                    self.set_busy(False)
+        except queue.Empty:
+            pass
+        self.frame.after(100, self.poll)
+
+    def send(self) -> None:
+        self.app.add_paths([str(p) for p in self.saved])
+        self.app.tabs.select(0)
+
+    def open(self) -> None:
+        if self.folder and self.folder.exists():
+            open_folder(self.folder)
 
 
 def main() -> int:

@@ -36,6 +36,29 @@ Double-click **`mixmaster-app.bat`**, or run `mixmaster-app`. Then:
 Your choices are remembered for next time. Stems are reused, so after you listen, moving a slider and pressing
 Go again only takes 2 to 3 minutes.
 
+## Split a session into songs
+
+![Split a session tab](docs/split-session.png)
+
+You can cut a long rehearsal or gig recording into separate songs in the window's **Split a session** tab, or
+with `mixmaster split recording.wav`:
+
+1. **Find songs.** The tool looks for stretches that stay much quieter than the music (silence, talking, tuning)
+   for at least a few seconds. Pieces shorter than a minute are treated as talk and skipped. If songs run
+   together, lower "Gaps are quieter than the music by". If songs get cut in two, raise it or raise "Shortest gap".
+2. **Check the list.** Click a song to rename it or to move its start or end (`4:05`, `1:04:05.5`). Use Add for a
+   song it missed and Remove for one you don't want.
+3. **Save.** Each song is saved as `01 - Name.wav` with a short fade in and out, in `<recording> - songs`, next to:
+   - `songs.txt`, with one line per song: start and end, length, estimated tempo and key, loudness, energy shape
+     (for example quiet intro, big ending), and mono or stereo
+   - `cuts.csv`, the cut list, which you can edit in Excel and reuse with `mixmaster split rec.wav --cuts cuts.csv`
+   - `extras/cut previews/`, a few seconds around every cut with a beep at the cut point, so you can check cuts
+     quickly
+4. **Send to Mix & master** adds the songs to the first tab.
+
+Tempo and key are estimates from measurements and can be off, for example half or double the tempo. The tool
+can't hear lyrics, so song names come from you.
+
 ## Windows, the easy way
 
 1. Install Python 3.12 and FFmpeg once, if you don't have them:

@@ -84,3 +84,51 @@ def test_window_runs_a_song(tmp_path, monkeypatch):
     out = tmp_path / "song one - mixmaster"
     assert (out / "song one - final master (-14 LUFS).mp3").exists()
     assert "Mastering to -14 LUFS" in log
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None or not _display(), reason="needs ffmpeg and a display")
+def test_split_tab_finds_edits_saves_and_sends(tmp_path, monkeypatch):
+    import tkinter as tk
+    import numpy as np
+    monkeypatch.setattr(gui, "SETTINGS_FILE", tmp_path / "s.json")
+    sr = 44100
+    rng = np.random.default_rng(3)
+    t = np.arange(40 * sr) / sr
+    song = (0.3 * np.sin(2 * np.pi * 220 * t) + 0.2 * rng.standard_normal(len(t)) * np.exp(-(t % 0.5) * 30))
+    gap = rng.standard_normal(6 * sr) * 0.001
+    x = np.concatenate([gap, song, gap, song, gap]).astype(np.float32)
+    rec = tmp_path / "gig.wav"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "-",
+                    str(rec)], input=x.tobytes(), check=True)
+
+    root = tk.Tk()
+    app = gui.App(root)
+    tab = app.split_tab
+    tab.path.set(str(rec))
+    tab.min_song.set(20)
+
+    def wait(cond, secs=120):
+        end = time.time() + secs
+        while time.time() < end and not cond():
+            root.update()
+            time.sleep(0.05)
+
+    tab.find()
+    wait(lambda: not tab.busy)
+    rows = tab.table.get_children()
+    assert len(rows) == 2, tab.status.cget("text")
+    tab.table.selection_set(rows[0])
+    tab.on_select()
+    tab.e_name.set("Our Land")
+    tab.update_row()
+    tab.fmt.set("mp3")
+    tab.save()
+    wait(lambda: not tab.busy)
+    status = tab.status.cget("text")
+    out = tmp_path / "gig - songs"
+    assert (out / "01 - Our Land.mp3").exists(), (status, tab.out.get("1.0", "end"))
+    assert (out / "02 - Song 2.mp3").exists()
+    assert "Our Land" in tab.out.get("1.0", "end")
+    tab.send()
+    assert any(p.endswith("01 - Our Land.mp3") for p in app.songs.get(0, "end"))
+    root.destroy()
