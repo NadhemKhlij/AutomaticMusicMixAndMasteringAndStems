@@ -1,0 +1,96 @@
+"""End-to-end tests on short generated audio. Needs ffmpeg on PATH."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from mixmaster.analyze import analyze
+from mixmaster.audio import measure
+from mixmaster.cli import main
+from mixmaster.process import STEM_NAMES, ab_clip, mix_stems
+
+pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+
+
+def make(path: Path, expr: str, seconds: int = 30) -> Path:
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    f"aevalsrc='{expr}':s=44100:d={seconds}:c=stereo", "-c:a", "pcm_f32le", str(path)],
+                   check=True)
+    return path
+
+
+# A busy "song": chords plus noise, pushed 6 dB past full scale so it clips.
+LOUD = "2*(0.5*sin(2*PI*110*t)+0.4*sin(2*PI*277*t)+0.3*sin(2*PI*1650*t))*(0.6+0.4*sin(2*PI*0.5*t))+0.2*(random(0)-0.5)"
+
+
+@pytest.fixture
+def loud_song(tmp_path):
+    return make(tmp_path / "loud.wav", LOUD)
+
+
+def test_analyze_finds_clipping_and_no_hum(loud_song):
+    rep = analyze(loud_song)
+    assert rep.samples_over_full_scale > 0
+    assert rep.loudness.true_peak > 0
+    assert not any(v > 10 for f, v in rep.hum_db.items() if f in (50, 60))
+    assert any("full scale" in f for f in rep.findings)
+
+
+def test_analyze_finds_hum(tmp_path):
+    song = make(tmp_path / "hum.wav", "0.3*(random(0)-0.5)+0.05*sin(2*PI*50*t)+0.03*sin(2*PI*100*t)")
+    rep = analyze(song)
+    assert rep.hum_db[50] > 10
+
+
+def test_master_hits_targets_without_clipping(loud_song, tmp_path):
+    out = tmp_path / "out"
+    assert main(["master", str(loud_song), "-o", str(out), "--lufs", "-14", "-10"]) == 0
+    for t in (-14, -10):
+        for ext in ("wav", "mp3"):
+            f = out / f"loud - master {t} LUFS.{ext}"
+            m = measure(f)
+            assert abs(m.integrated - t) <= 0.8, (f, m)
+            assert m.true_peak <= -0.9, (f, m)
+    assert (out / "loud - A-B original vs master.mp3").exists()
+    assert loud_song.exists()  # original untouched
+
+
+def test_mix_from_existing_stems(tmp_path):
+    stems = tmp_path / "stems"
+    stems.mkdir()
+    exprs = {
+        "vocals": "0.3*sin(2*PI*440*t)*(0.5+0.5*sin(2*PI*0.3*t))",
+        "drums": "0.6*(random(0)-0.5)*exp(-20*mod(t,0.5))",
+        "bass": "0.4*sin(2*PI*55*t)",
+        "other": "0.3*sin(2*PI*220*t)+0.2*sin(2*PI*330*t)",
+    }
+    for n in STEM_NAMES:
+        make(stems / f"{n}.wav", exprs[n], 20)
+    song = make(tmp_path / "song.wav", "+".join(exprs.values()), 20)
+    out = tmp_path / "out"
+    rc = main(["mix", str(song), "-o", str(out), "--stems", str(stems), "--lufs", "-14", "--format", "wav",
+               "--vocals", "2"])
+    assert rc == 0
+    m = measure(out / "song - mix master -14 LUFS.wav")
+    assert abs(m.integrated + 14) <= 0.8 and m.true_peak <= -0.9
+
+
+def test_mix_flags_empty_stem(tmp_path):
+    stems = {}
+    for n in STEM_NAMES:
+        expr = "0.0001*sin(2*PI*55*t)" if n == "bass" else "0.3*sin(2*PI*330*t)"
+        stems[n] = make(tmp_path / f"{n}.wav", expr, 10)
+    info = mix_stems(stems, tmp_path)
+    assert any("bass" in n for n in info.notes)
+
+
+def test_ab_clip_is_level_matched(loud_song, tmp_path):
+    quiet = tmp_path / "quiet.wav"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(loud_song), "-af", "volume=-12dB",
+                    str(quiet)], check=True)
+    dst = ab_clip(loud_song, quiet, tmp_path / "ab.wav", seconds=10)
+    a = measure(dst, "atrim=0:10")
+    b = measure(dst, "atrim=11:21")
+    assert abs(a.integrated - b.integrated) < 1.0

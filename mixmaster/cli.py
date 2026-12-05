@@ -1,0 +1,237 @@
+"""Command line: mixmaster analyze | master | stems | mix | all."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from . import __version__
+from .analyze import analyze, format_report
+from .audio import FFmpegError
+from .process import (STEM_NAMES, ab_clip, demucs_available, find_stems, master_to, mix_stems, prepare,
+                      separate)
+
+
+def out_folder(song: Path, given: str | None) -> Path:
+    folder = Path(given) if given else song.parent / f"{song.stem} - mixmaster"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def say(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def lufs_label(t: float) -> str:
+    return f"{t:g} LUFS"
+
+
+# --------------------------------------------------------------------------- commands
+
+def cmd_analyze(args) -> int:
+    rep = analyze(args.song)
+    if args.json:
+        print(json.dumps(rep.to_dict(), indent=2))
+    else:
+        say(format_report(rep))
+    return 0
+
+
+def _trim_range(args, song: Path):
+    if not getattr(args, "trim", False):
+        return None
+    rep = analyze(song)
+    begin = max(rep.lead_in_s - 0.1, 0.0)
+    end = rep.duration_s - max(rep.tail_s - 0.5, 0.0)
+    return (begin, end)
+
+
+def _master(src: Path, original: Path, folder: Path, label: str, args, profile: str) -> list[Path]:
+    made = []
+    with tempfile.TemporaryDirectory() as tmp:
+        say(f"Preparing ({'EQ + ' if not args.no_eq else ''}compression)...")
+        prepared = prepare(src, Path(tmp), profile=profile, eq=not args.no_eq, bright=args.bright,
+                           low=args.low, dehum=args.dehum, trim=_trim_range(args, src))
+        for target in args.lufs:
+            base = folder / f"{original.stem} - {label} {lufs_label(target)}"
+            say(f"Mastering to {lufs_label(target)}...")
+            res = master_to(prepared, base, target, args.format, title=f"{original.stem} ({label})",
+                            artist=args.artist)
+            say(f"  {res.loudness}")
+            for n in res.notes:
+                say(f"  note: {n}")
+            made += res.files
+    if not args.no_ab and made:
+        ab = folder / f"{original.stem} - A-B original vs {label}.mp3"
+        say("Making the A/B clip (original, then new, same loudness)...")
+        ab_clip(original, made[0], ab)
+        made.append(ab)
+    return made
+
+
+def cmd_master(args) -> int:
+    song = args.song
+    folder = out_folder(song, args.out)
+    made = _master(song, song, folder, "master", args, profile="repair")
+    _done(made)
+    return 0
+
+
+def _get_stems(args, song: Path, folder: Path) -> dict[str, Path]:
+    if getattr(args, "stems", None):
+        stems = find_stems(Path(args.stems))
+        if not stems:
+            raise SystemExit(f"Could not find {', '.join(n + '.wav' for n in STEM_NAMES)} in {args.stems}")
+        return stems
+    stem_dir = folder / "stems"
+    stems = find_stems(stem_dir)
+    if stems:
+        say(f"Using the stems already in {stem_dir}")
+        return stems
+    say("Splitting into stems with Demucs (several minutes on a normal computer)...")
+    t = time.time()
+    stems = separate(song, stem_dir, model=args.model, device=args.device)
+    say(f"  done in {time.time() - t:.0f} s")
+    return stems
+
+
+def cmd_stems(args) -> int:
+    folder = out_folder(args.song, args.out)
+    stems = _get_stems(args, args.song, folder)
+    _done(list(stems.values()))
+    return 0
+
+
+def _balance(args) -> dict[str, float]:
+    return {n: getattr(args, n) for n in STEM_NAMES if getattr(args, n) is not None}
+
+
+def cmd_mix(args) -> int:
+    song = args.song
+    folder = out_folder(song, args.out)
+    stems = _get_stems(args, song, folder)
+    say("Mixing the stems...")
+    with tempfile.TemporaryDirectory() as tmp:
+        info = mix_stems(stems, Path(tmp), _balance(args))
+        for n in info.notes:
+            say(f"  note: {n}")
+        made = _master(info.path, song, folder, "mix master", args, profile="light")
+    _done(made)
+    return 0
+
+
+def cmd_all(args) -> int:
+    song = args.song
+    folder = out_folder(song, args.out)
+    say("Analyzing...")
+    rep = analyze(song)
+    text = format_report(rep)
+    say(text)
+    (folder / "report.txt").write_text(text + "\n", encoding="utf-8")
+    (folder / "report.json").write_text(json.dumps(rep.to_dict(), indent=2), encoding="utf-8")
+    say("\n== Master of the stereo file ==")
+    made = _master(song, song, folder, "master", args, profile="repair")
+    if args.skip_stems:
+        pass
+    elif demucs_available() or args.stems:
+        say("\n== Stems, new mix and master ==")
+        stems = _get_stems(args, song, folder)
+        made += list(stems.values())
+        with tempfile.TemporaryDirectory() as tmp:
+            info = mix_stems(stems, Path(tmp), _balance(args))
+            for n in info.notes:
+                say(f"  note: {n}")
+            made += _master(info.path, song, folder, "mix master", args, profile="light")
+    else:
+        say("\nDemucs isn't installed, so stems and the new mix were skipped. "
+            "Install it with: pip install \"mixmaster[stems]\"")
+    _done(made + [folder / "report.txt"])
+    return 0
+
+
+def _done(files: list[Path]) -> None:
+    say("\nCreated:")
+    for f in files:
+        say(f"  {f}")
+
+
+# --------------------------------------------------------------------------- parser
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="mixmaster", description=(
+        "Analyze, split into stems, mix and master songs on your own computer. Nothing is uploaded. "
+        "Your original file is never changed."))
+    p.add_argument("--version", action="version", version=f"mixmaster {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def song_arg(sp):
+        sp.add_argument("song", type=Path, help="the song file (mp3, wav, flac, m4a...)")
+        sp.add_argument("-o", "--out", help="output folder (default: '<song> - mixmaster' next to the song)")
+
+    def master_args(sp):
+        sp.add_argument("--lufs", type=float, nargs="+", default=[-14.0, -10.0],
+                        help="loudness targets, one file each (default: -14 for streaming and -10 for loud)")
+        sp.add_argument("--format", nargs="+", default=["wav", "mp3"], choices=["wav", "mp3", "flac"],
+                        help="output formats (default: wav mp3)")
+        sp.add_argument("--bright", type=float, default=0.0, help="dB more (+) or less (-) presence and air")
+        sp.add_argument("--low", type=float, default=0.0, help="dB more (+) or less (-) low end")
+        sp.add_argument("--no-eq", action="store_true", help="skip EQ, only compression and loudness")
+        sp.add_argument("--dehum", type=int, choices=[50, 60], help="remove mains hum at 50 or 60 Hz")
+        sp.add_argument("--trim", action="store_true", help="cut silence at the start and end, fade out")
+        sp.add_argument("--no-ab", action="store_true", help="don't make the A/B comparison clip")
+        sp.add_argument("--artist", help="artist name written into the files")
+
+    def stem_args(sp):
+        sp.add_argument("--stems", help="folder that already has vocals/drums/bass/other.wav")
+        sp.add_argument("--model", default="htdemucs", help="Demucs model (default htdemucs; htdemucs_ft is "
+                        "slower and a bit cleaner)")
+        sp.add_argument("--device", help="cpu or cuda (default: Demucs picks)")
+
+    def balance_args(sp):
+        for n in STEM_NAMES:
+            sp.add_argument(f"--{n}", type=float, help=f"dB change for {n} in the mix" +
+                            (" (default +1.5)" if n == "vocals" else ""))
+
+    sp = sub.add_parser("analyze", help="measure loudness, clipping, hum, balance and silence")
+    sp.add_argument("song", type=Path)
+    sp.add_argument("--json", action="store_true", help="print the raw measurements as JSON")
+    sp.set_defaults(func=cmd_analyze)
+
+    sp = sub.add_parser("master", help="clean and master the stereo file")
+    song_arg(sp); master_args(sp)
+    sp.set_defaults(func=cmd_master)
+
+    sp = sub.add_parser("stems", help="split into vocals, drums, bass, other (needs Demucs)")
+    song_arg(sp); stem_args(sp)
+    sp.set_defaults(func=cmd_stems)
+
+    sp = sub.add_parser("mix", help="split into stems, remix them and master the new mix")
+    song_arg(sp); stem_args(sp); balance_args(sp); master_args(sp)
+    sp.set_defaults(func=cmd_mix)
+
+    sp = sub.add_parser("all", help="analyze, master, stems and a new mix in one go")
+    song_arg(sp); stem_args(sp); balance_args(sp); master_args(sp)
+    sp.add_argument("--skip-stems", action="store_true", help="only analyze and master the stereo file")
+    sp.set_defaults(func=cmd_all)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    song = getattr(args, "song", None)
+    if song is not None and not song.exists():
+        print(f"File not found: {song}", file=sys.stderr)
+        return 2
+    try:
+        return args.func(args)
+    except (FFmpegError, RuntimeError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
