@@ -181,6 +181,46 @@ def cmd_all(args) -> int:
     return 0
 
 
+def cmd_split(args) -> int:
+    from . import session as ss
+    src = args.song
+    folder = Path(args.out) if args.out else src.parent / f"{src.stem} - songs"
+    folder.mkdir(parents=True, exist_ok=True)
+    cuts_file = folder / "cuts.csv"
+    if args.cuts:
+        cuts = ss.read_cuts(Path(args.cuts))
+        say(f"Using {len(cuts)} cuts from {args.cuts}")
+    else:
+        say("Looking for songs (quiet stretches between them)...")
+        det = ss.detect(src, gap_db=args.gap_db, min_gap=args.min_gap, min_song=args.min_song)
+        cuts = det.cuts
+        say(f"  {ss.fmt_time(det.duration)} recording, {len(cuts)} songs found")
+        if not cuts:
+            say("No songs found. Try a lower --gap-db (e.g. 12) or a shorter --min-song.")
+            return 1
+    if Path(args.cuts or "") != cuts_file:
+        ss.write_cuts(cuts, cuts_file)
+    say("")
+    for i, c in enumerate(cuts, 1):
+        say(f"  {i:02d}. {c.name:<24} {ss.fmt_time(c.start)} - {ss.fmt_time(c.end)}  ({ss.fmt_time(c.length)})")
+    say(f"\nCut list: {cuts_file}\n  Rename songs or move cuts there, then run again with --cuts \"{cuts_file}\"")
+    if args.detect_only:
+        return 0
+    say("\nSaving the songs...")
+    files = ss.export(src, cuts, folder, fmt=args.format)
+    extras = extras_folder(folder)
+    if not args.no_previews:
+        say("Making short preview clips around each cut (a beep marks the cut)...")
+        ss.cut_previews(src, cuts, extras / "cut previews")
+    say("Describing each song...")
+    descs = [ss.describe(src, c) for c in cuts]
+    txt, _js = ss.write_descriptions(descs, folder)
+    say("")
+    say(txt.read_text(encoding="utf-8"))
+    _done(files + [txt, cuts_file])
+    return 0
+
+
 def _done(files: list[Path], final: list[Path] | None = None) -> None:
     if final:
         say("\nFinal master:")
@@ -250,6 +290,20 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("mix", help="split into stems, remix them and master the new mix")
     song_arg(sp); stem_args(sp); balance_args(sp); master_args(sp)
     sp.set_defaults(func=cmd_mix)
+
+    sp = sub.add_parser("split", help="cut a long session recording into songs, with a description of each")
+    sp.add_argument("song", type=Path, help="the session recording")
+    sp.add_argument("-o", "--out", help="output folder (default: '<recording> - songs' next to it)")
+    sp.add_argument("--cuts", help="use this cut list (name,start,end per line) instead of detecting")
+    sp.add_argument("--detect-only", action="store_true", help="only find the songs and write cuts.csv")
+    sp.add_argument("--gap-db", type=float, default=18.0,
+                    help="how much quieter the gaps are than the music (default 18; lower finds more gaps)")
+    sp.add_argument("--min-gap", type=float, default=4.0, help="shortest gap between songs, seconds (default 4)")
+    sp.add_argument("--min-song", type=float, default=60.0,
+                    help="shorter pieces are treated as talk and skipped, seconds (default 60)")
+    sp.add_argument("--format", default="wav", choices=["wav", "flac", "mp3"], help="song file format")
+    sp.add_argument("--no-previews", action="store_true", help="don't make the cut preview clips")
+    sp.set_defaults(func=cmd_split)
 
     sp = sub.add_parser("all", help="analyze, master, stems and a new mix in one go")
     song_arg(sp); stem_args(sp); balance_args(sp); master_args(sp)
