@@ -5,21 +5,39 @@ Tool to help music makers and bands cut their songs into stems and mix and maste
 `mixmaster` runs on your own computer with [FFmpeg](https://ffmpeg.org) and
 [Demucs](https://github.com/facebookresearch/demucs). Nothing is uploaded, and your original files are never changed.
 
-For each song it can:
+## Quick start (Windows)
 
-- **Analyze**: loudness (LUFS), true peak, clipping (and where), flattened wave tops, mains hum, frequency balance,
-  stereo phase, and silence at the start and end, explained in plain words.
-- **Master** the stereo file: gentle repair EQ (rumble cut, less low-mid mud, a bit of presence and air), glue
-  compression and an oversampled limiter. It makes one file per loudness target, -14 LUFS (streaming) and
-  -10 LUFS (loud) by default, with true peak kept at or under -1 dBTP, as 24-bit WAV and 320k MP3.
+1. Install Python 3.12 and FFmpeg once: `winget install -e --id Python.Python.3.12` and
+   `winget install -e --id Gyan.FFmpeg`. If winget fails, see [Good to know](#good-to-know).
+2. Download this repo (**Code → Download ZIP**) and unzip it, or `git clone` it.
+3. Double-click **`install.bat`** once.
+4. Double-click **`mixmaster-app.bat`**.
+
+To update later, download the ZIP again (or `git pull`) and run `install.bat` again.
+
+## What it does
+
+For each song:
+
+- **Analyze**: loudness (LUFS), true peak, clipping and where it happens, flattened wave tops, mains hum, frequency
+  balance, mono or stereo, and silence at the start and end, explained in plain words.
+- **Master** the song as it is: gentle repair EQ (rumble cut, less low-mid mud, a bit of presence and air), glue
+  compression, and an oversampled limiter that keeps true peak at or under -1 dBTP.
 - **Split into stems** (vocals, drums, bass, other) with Demucs.
-- **Mix** from the stems: EQ and compression per stem, a balance you can change (vocals +1.5 dB by default), summed
-  in 32-bit float with headroom, then mastered.
-- Make **A/B clips**: 25 s of the loudest part of the original, then the same 25 s of the new version, at the same
+- **Mix** from the stems: EQ and compression per stem and a balance you can change (vocals +1.5 dB by default),
+  summed in 32-bit float with headroom, then mastered.
+- Make **A/B clips**: 25 s of the loudest part of the original, then the same 25 s of the new version at the same
   loudness, so you compare the sound and not the volume.
 
-The processing moves are deliberately moderate. Listen and adjust with `--bright`, `--low` and the stem balance
-flags.
+For a whole rehearsal or gig recording:
+
+- **Split a session**: find the songs, let you fix the cut list, then save each song with a description: tempo,
+  key, loudness, energy, and mono or stereo.
+
+The output stays simple: one **final master** per song, with everything else in an `extras` folder.
+
+The processing moves are deliberately moderate. Listen, then adjust with the sliders (or `--bright`, `--low` and
+the stem balance flags).
 
 ## The window
 
@@ -59,14 +77,11 @@ with `mixmaster split recording.wav`:
 Tempo and key are estimates from measurements and can be off, for example half or double the tempo. The tool
 can't hear lyrics, so song names come from you.
 
-## Windows, the easy way
+## Where the results go
 
-1. Install Python 3.12 and FFmpeg once, if you don't have them:
-   `winget install -e --id Python.Python.3.12` and `winget install -e --id Gyan.FFmpeg`
-2. Double-click **`install.bat`**. It creates a `.venv` folder here with mixmaster and Demucs (about 1-2 GB with
-   PyTorch). The first time you split a song, Demucs also downloads its model from Meta's server.
-3. Double-click **`mixmaster-app.bat`** for the window, or **drag songs onto `drop-song-here.bat`** to process
-   them with the default settings.
+`install.bat` creates a `.venv` folder here with mixmaster and Demucs (about 1-2 GB with PyTorch). The first time you
+split a song into stems, Demucs also downloads its model from Meta's server. Besides the window, you can also
+**drag songs onto `drop-song-here.bat`** to process them with the default settings.
 
 Results go in a `<song> - mixmaster` folder next to the song. On top there's just the one file to use and share:
 
@@ -94,6 +109,7 @@ mixmaster master  song.mp3 --lufs -14 -10 --bright 1 --low -0.5
 mixmaster stems   song.mp3
 mixmaster mix     song.mp3 --vocals 2.5 --drums 1 --other -1
 mixmaster all     song.mp3 --artist "dictature"
+mixmaster split   rehearsal.wav                    # then edit cuts.csv and: --cuts cuts.csv
 ```
 
 Useful options:
@@ -134,6 +150,8 @@ Sound:
   out nearly empty. The tool tells you when that happens.
 - Denoising isn't automatic, because it easily dulls guitars. The report says if the song has quiet gaps where
   noise could be measured.
+- A **mono** recording (left and right identical) can't be made wide by mastering. The report flags it. A Full run
+  with stems is the way to rebuild a stereo image.
 
 ## Tests
 
@@ -142,5 +160,12 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The tests generate short audio with FFmpeg and check loudness targets, true peak, hum and clipping detection,
-mixing, and A/B level matching.
+The tests generate audio with FFmpeg and check:
+- loudness targets and true peak
+- hum, clipping and mono detection
+- mixing from stems
+- A/B level matching
+- the output folder layout
+- session splitting: cut positions, tempo, key and the cut list
+- both tabs of the window, which runs under a virtual display (`xvfb-run pytest` on Linux) and is skipped where no
+  display exists
