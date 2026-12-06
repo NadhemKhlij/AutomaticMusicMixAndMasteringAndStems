@@ -22,6 +22,28 @@ def out_folder(song: Path, given: str | None) -> Path:
     return folder
 
 
+def extras_folder(folder: Path) -> Path:
+    """Everything except the final master goes here, so the song folder stays simple."""
+    extras = folder / "extras"
+    extras.mkdir(parents=True, exist_ok=True)
+    return extras
+
+
+def promote(made: list[Path], folder: Path, song: Path, label: str, target: float) -> list[Path]:
+    """Move the chosen master (WAV/MP3/FLAC) to the top of the folder as '<song> - final master'."""
+    wanted = f"{song.stem} - {label} {lufs_label(target)}."
+    final = []
+    for f in list(made):
+        if f.name.startswith(wanted):
+            dst = folder / f"{song.stem} - final master ({lufs_label(target)}){f.suffix}"
+            if dst.exists():
+                dst.unlink()
+            f.replace(dst)
+            made[made.index(f)] = dst
+            final.append(dst)
+    return final
+
+
 def say(msg: str) -> None:
     print(msg, flush=True)
 
@@ -57,7 +79,7 @@ def _master(src: Path, original: Path, folder: Path, label: str, args, profile: 
         prepared = prepare(src, Path(tmp), profile=profile, eq=not args.no_eq, bright=args.bright,
                            low=args.low, dehum=args.dehum, trim=_trim_range(args, src))
         for target in args.lufs:
-            base = folder / f"{original.stem} - {label} {lufs_label(target)}"
+            base = extras_folder(folder) / f"{original.stem} - {label} {lufs_label(target)}"
             say(f"Mastering to {lufs_label(target)}...")
             res = master_to(prepared, base, target, args.format, title=f"{original.stem} ({label})",
                             artist=args.artist)
@@ -66,7 +88,7 @@ def _master(src: Path, original: Path, folder: Path, label: str, args, profile: 
                 say(f"  note: {n}")
             made += res.files
     if not args.no_ab and made:
-        ab = folder / f"{original.stem} - A-B original vs {label}.mp3"
+        ab = extras_folder(folder) / f"{original.stem} - A-B original vs {label}.mp3"
         say("Making the A/B clip (original, then new, same loudness)...")
         ab_clip(original, made[0], ab, start=args.ab_start, seconds=args.ab_length)
         made.append(ab)
@@ -77,7 +99,8 @@ def cmd_master(args) -> int:
     song = args.song
     folder = out_folder(song, args.out)
     made = _master(song, song, folder, "master", args, profile="repair")
-    _done(made)
+    final = promote(made, folder, song, "master", args.lufs[0])
+    _done(made, final)
     return 0
 
 
@@ -87,10 +110,10 @@ def _get_stems(args, song: Path, folder: Path) -> dict[str, Path]:
         if not stems:
             raise SystemExit(f"Could not find {', '.join(n + '.wav' for n in STEM_NAMES)} in {args.stems}")
         return stems
-    stem_dir = folder / "stems"
-    stems = None if args.redo_stems else find_stems(stem_dir)
+    stem_dir = extras_folder(folder) / "stems"
+    stems = None if args.redo_stems else (find_stems(stem_dir) or find_stems(folder / "stems"))
     if stems:
-        say(f"Using the stems already in {stem_dir}")
+        say(f"Using the stems already in {stems['vocals'].parent}")
         return stems
     say("Splitting into stems with Demucs (several minutes on a normal computer)...")
     t = time.time()
@@ -120,7 +143,8 @@ def cmd_mix(args) -> int:
         for n in info.notes:
             say(f"  note: {n}")
         made = _master(info.path, song, folder, "mix master", args, profile="light")
-    _done(made)
+    final = promote(made, folder, song, "mix master", args.lufs[0])
+    _done(made, final)
     return 0
 
 
@@ -131,10 +155,12 @@ def cmd_all(args) -> int:
     rep = analyze(song)
     text = format_report(rep)
     say(text)
-    (folder / "report.txt").write_text(text + "\n", encoding="utf-8")
-    (folder / "report.json").write_text(json.dumps(rep.to_dict(), indent=2), encoding="utf-8")
+    extras = extras_folder(folder)
+    (extras / "report.txt").write_text(text + "\n", encoding="utf-8")
+    (extras / "report.json").write_text(json.dumps(rep.to_dict(), indent=2), encoding="utf-8")
     say("\n== Master of the stereo file ==")
     made = _master(song, song, folder, "master", args, profile="repair")
+    final_label = "master"
     if args.skip_stems:
         pass
     elif demucs_available() or args.stems:
@@ -146,17 +172,25 @@ def cmd_all(args) -> int:
             for n in info.notes:
                 say(f"  note: {n}")
             made += _master(info.path, song, folder, "mix master", args, profile="light")
+            final_label = "mix master"
     else:
         say("\nDemucs isn't installed, so stems and the new mix were skipped. "
             "Install it with: pip install \"mixmaster[stems]\"")
-    _done(made + [folder / "report.txt"])
+    final = promote(made, folder, song, final_label, args.lufs[0])
+    _done(made + [extras / "report.txt"], final)
     return 0
 
 
-def _done(files: list[Path]) -> None:
-    say("\nCreated:")
-    for f in files:
-        say(f"  {f}")
+def _done(files: list[Path], final: list[Path] | None = None) -> None:
+    if final:
+        say("\nFinal master:")
+        for f in final:
+            say(f"  {f}")
+    rest = [f for f in files if not final or f not in final]
+    if rest:
+        say("\nAlso made" + (" (in the extras folder):" if final else ":"))
+        for f in rest:
+            say(f"  {f}")
 
 
 # --------------------------------------------------------------------------- parser
@@ -174,7 +208,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     def master_args(sp):
         sp.add_argument("--lufs", type=float, nargs="+", default=[-14.0, -10.0],
-                        help="loudness targets, one file each (default: -14 for streaming and -10 for loud)")
+                        help="loudness targets, one file each (default: -14 for streaming and -10 for loud). "
+                             "The first one becomes the final master; the others go to the extras folder")
         sp.add_argument("--format", nargs="+", default=["wav", "mp3"], choices=["wav", "mp3", "flac"],
                         help="output formats (default: wav mp3)")
         sp.add_argument("--bright", type=float, default=0.0, help="dB more (+) or less (-) presence and air")

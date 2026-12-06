@@ -82,5 +82,5 @@ def test_window_runs_a_song(tmp_path, monkeypatch):
     root.destroy()
     assert status.startswith("All done"), (status, log)
     out = tmp_path / "song one - mixmaster"
-    assert (out / "song one - master -14 LUFS.mp3").exists()
+    assert (out / "song one - final master (-14 LUFS).mp3").exists()
     assert "Mastering to -14 LUFS" in log
