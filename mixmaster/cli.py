@@ -12,7 +12,8 @@ from pathlib import Path
 from . import __version__
 from .analyze import analyze, format_report
 from .audio import FFmpegError
-from .process import (STEM_NAMES, ab_clip, demucs_available, find_stems, is_mono, master_to, mix_stems, prepare,
+from .process import (STEM_NAMES, STEM_QUALITY, ab_clip, demucs_available, find_stems, is_mono, master_to,
+                      mix_stems, prepare, stems_made_with,
                       separate)
 
 
@@ -76,8 +77,14 @@ def _master(src: Path, original: Path, folder: Path, label: str, args, profile: 
     made = []
     with tempfile.TemporaryDirectory() as tmp:
         say(f"Preparing ({'EQ + ' if not args.no_eq else ''}compression)...")
+        notes: list[str] = []
+        # On a stem mix the vocal stem already got its own de-esser, so only a forced "on" applies here.
+        deess = "on" if args.deess == "on" and profile == "repair" else "off"
         prepared = prepare(src, Path(tmp), profile=profile, eq=not args.no_eq, bright=args.bright,
-                           low=args.low, dehum=args.dehum, trim=_trim_range(args, src))
+                           low=args.low, dehum=args.dehum, trim=_trim_range(args, src),
+                           denoise=args.denoise, deess=deess, notes=notes)
+        for n in notes:
+            say(f"  {n}")
         for target in args.lufs:
             base = extras_folder(folder) / f"{original.stem} - {label} {lufs_label(target)}"
             say(f"Mastering to {lufs_label(target)}...")
@@ -104,6 +111,11 @@ def cmd_master(args) -> int:
     return 0
 
 
+def _stem_settings(args) -> tuple[str, int]:
+    q = STEM_QUALITY[args.stem_quality]
+    return (args.model or q["model"]), (args.shifts or q["shifts"])
+
+
 def _get_stems(args, song: Path, folder: Path) -> dict[str, Path]:
     if getattr(args, "stems", None):
         stems = find_stems(Path(args.stems))
@@ -113,11 +125,19 @@ def _get_stems(args, song: Path, folder: Path) -> dict[str, Path]:
     stem_dir = extras_folder(folder) / "stems"
     stems = None if args.redo_stems else (find_stems(stem_dir) or find_stems(folder / "stems"))
     if stems:
+        made = stems_made_with(stems["vocals"].parent)
+        model, shifts = _stem_settings(args)
+        if (made.get("model"), made.get("shifts", 1)) != (model, shifts):
+            say(f"The existing stems were made with {made.get('model')} (x{made.get('shifts', 1)}); "
+                f"splitting again with {model} (x{shifts}).")
+            stems = None
+    if stems:
         say(f"Using the stems already in {stems['vocals'].parent}")
         return stems
     say("Splitting into stems with Demucs (several minutes on a normal computer)...")
     t = time.time()
-    stems = separate(song, stem_dir, model=args.model, device=args.device)
+    model, shifts = _stem_settings(args)
+    stems = separate(song, stem_dir, model=model, device=args.device, shifts=shifts)
     say(f"  done in {time.time() - t:.0f} s")
     return stems
 
@@ -138,7 +158,7 @@ def _mix(args, song: Path, stems: dict, work: Path):
     if widen:
         say("The song is mono: rebuilding a stereo image (vocals and bass centred, guitars/keys and drums wide)..."
             if args.stereo == "auto" else "Widening the stereo image...")
-    info = mix_stems(stems, work, _balance(args), widen=widen, width=args.width)
+    info = mix_stems(stems, work, _balance(args), widen=widen, width=args.width, deess=args.deess)
     for n in info.notes:
         say(f"  note: {n}")
     if info.stereo:
@@ -272,11 +292,19 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--ab-start", type=float, help="A/B clip start in seconds (default: the loudest part)")
         sp.add_argument("--ab-length", type=float, default=25.0, help="A/B clip length in seconds (default 25)")
         sp.add_argument("--artist", help="artist name written into the files")
+        sp.add_argument("--denoise", choices=["auto", "on", "off"], default="auto",
+                        help="remove hiss: auto = only if hiss is measured in the quiet moments (default)")
+        sp.add_argument("--deess", choices=["auto", "on", "off"], default="auto",
+                        help="soften harsh 's' sounds: auto = on the vocal stem only if it measures harsh "
+                             "(default); on = always (also on Quick masters)")
 
     def stem_args(sp):
         sp.add_argument("--stems", help="folder that already has vocals/drums/bass/other.wav")
-        sp.add_argument("--model", default="htdemucs", help="Demucs model (default htdemucs; htdemucs_ft is "
-                        "slower and a bit cleaner)")
+        sp.add_argument("--stem-quality", choices=["fast", "best"], default="fast",
+                        help="fast = htdemucs (default); best = fine-tuned htdemucs_ft averaged twice: cleaner "
+                             "stems, fewer artefacts, about 8x slower")
+        sp.add_argument("--model", help="a specific Demucs model (overrides --stem-quality)")
+        sp.add_argument("--shifts", type=int, help="Demucs shifts (overrides --stem-quality)")
         sp.add_argument("--device", help="cpu or cuda (default: Demucs picks)")
         sp.add_argument("--redo-stems", action="store_true", help="split again even if stems already exist")
 

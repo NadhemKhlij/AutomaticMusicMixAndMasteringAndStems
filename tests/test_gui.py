@@ -42,6 +42,16 @@ def test_build_args_stereo_options():
     assert args[args.index("--stereo") + 1] == "off" and "--width" not in args
 
 
+def test_build_args_cleanup_and_stem_quality():
+    args = build_args("x.wav", Settings())
+    assert ["--denoise", "auto", "--deess", "auto"] == args[args.index("--denoise"):args.index("--denoise") + 4]
+    assert "--stem-quality" not in args
+    args = build_args("x.wav", Settings(cleanup=False, best_stems=True))
+    assert args[args.index("--denoise") + 1] == "off" and args[args.index("--deess") + 1] == "off"
+    assert ["--stem-quality", "best"] == args[args.index("--stem-quality"):args.index("--stem-quality") + 2]
+    assert "--stem-quality" not in build_args("x.wav", Settings(mode="master", best_stems=True))
+
+
 def test_nothing_ticked_still_makes_something():
     args = build_args("x.wav", Settings(streaming=False, loud=False, wav=False, mp3=False))
     assert args[args.index("--lufs") + 1] == "-14" and args[args.index("--format") + 1] == "mp3"

@@ -39,6 +39,8 @@ class Settings:
     dehum: str = "off"  # off, 50, 60
     redo_stems: bool = False
     stereo: bool = True  # rebuild stereo for mono songs
+    cleanup: bool = True  # de-noise and de-ess, each only when measured
+    best_stems: bool = False  # slower, cleaner stem model
     width: float = 1.0
     artist: str = "dictature"
     last_folder: str = ""
@@ -71,6 +73,8 @@ def build_args(song: str, s: Settings) -> list[str]:
         if s.redo_stems:
             args.append("--redo-stems")
         args += ["--stereo", "auto" if s.stereo else "off"]
+        if s.best_stems:
+            args += ["--stem-quality", "best"]
         if s.stereo and s.width != 1.0:
             args += ["--width", f"{s.width:g}"]
     targets = [t for t, on in ((-14, s.streaming), (-10, s.loud)) if on] or [-14]
@@ -83,6 +87,8 @@ def build_args(song: str, s: Settings) -> list[str]:
         args += ["--low", f"{s.low:g}"]
     if s.trim:
         args.append("--trim")
+    mode = "auto" if s.cleanup else "off"
+    args += ["--denoise", mode, "--deess", mode]
     if s.dehum in ("50", "60"):
         args += ["--dehum", s.dehum]
     if s.artist.strip():
@@ -211,6 +217,12 @@ class App:
         self.width_label = ttk.Label(box, width=6)
         self.width_label.grid(row=1, column=4, sticky="w", pady=(6, 0))
         self.show_width()
+        self.cleanup = tk.BooleanVar(value=self.s.cleanup)
+        self.best = tk.BooleanVar(value=self.s.best_stems)
+        ttk.Checkbutton(box, text="Remove hiss and harsh 's' (only when measured)",
+                        variable=self.cleanup).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.best_box = ttk.Checkbutton(box, text="Cleaner stems (about 8x slower)", variable=self.best)
+        self.best_box.grid(row=2, column=3, columnspan=3, sticky="w", pady=(6, 0))
 
         # --- Go
         bar = ttk.Frame(main)
@@ -251,6 +263,7 @@ class App:
             self.sliders[key][1].state(["!disabled"] if full else ["disabled"])
         self.redo_box.state(["!disabled"] if full else ["disabled"])
         self.stereo_box.state(["!disabled"] if full else ["disabled"])
+        self.best_box.state(["!disabled"] if full else ["disabled"])
         on = full and self.stereo.get()
         self.width_scale.state(["!disabled"] if on else ["disabled"])
 
@@ -303,6 +316,7 @@ class App:
         s.wav, s.mp3 = self.wav.get(), self.mp3.get()
         s.trim, s.redo_stems = self.trim.get(), self.redo.get()
         s.stereo, s.width = self.stereo.get(), round(self.width.get() * 4) / 4
+        s.cleanup, s.best_stems = self.cleanup.get(), self.best.get()
         s.dehum, s.artist = self.dehum.get(), self.artist.get()
         s.songs = list(self.songs.get(0, "end"))
         return s
