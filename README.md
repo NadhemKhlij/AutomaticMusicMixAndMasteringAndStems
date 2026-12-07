@@ -5,6 +5,8 @@ Tool to help music makers and bands cut their songs into stems and mix and maste
 `mixmaster` runs on your own computer with [FFmpeg](https://ffmpeg.org) and
 [Demucs](https://github.com/facebookresearch/demucs). Nothing is uploaded, and your original files are never changed.
 
+[Product page](https://nadhemkhlij.github.io/AutomaticMusicMixAndMasteringAndStems/) · [Roadmap](ROADMAP.md)
+
 ## Quick start (Windows)
 
 1. Install Python 3.12 and FFmpeg once: `winget install -e --id Python.Python.3.12` and
