@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mixmaster: stems, mix and master for bands</title>
+<meta name="description" content="A free tool for bands: split songs into stems, remix, master to streaming loudness, and cut rehearsals into songs. Runs on your own computer.">
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #262b36; --text: #e8eaf0; --muted: #9aa3b2;
+    --accent: #ff6a3d; --accent2: #ffb03d; --ok: #3ddc97;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent2); }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+  header { padding: 72px 0 48px; border-bottom: 1px solid var(--line);
+           background: radial-gradient(1200px 400px at 20% -10%, rgba(255,106,61,.18), transparent); }
+  .tag { display: inline-block; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent2); }
+  h1 { font-size: clamp(34px, 5vw, 56px); line-height: 1.1; margin: 12px 0 16px; }
+  h1 span { color: var(--accent); }
+  .lead { font-size: 19px; color: var(--muted); max-width: 680px; }
+  .cta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 28px; }
+  .btn { display: inline-block; padding: 12px 20px; border-radius: 10px; text-decoration: none; font-weight: 600; }
+  .btn.primary { background: var(--accent); color: #fff; }
+  .btn.ghost { border: 1px solid var(--line); color: var(--text); }
+  section { padding: 56px 0; border-bottom: 1px solid var(--line); }
+  h2 { font-size: 28px; margin: 0 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .icon { font-size: 22px; margin-bottom: 8px; }
+  .shot { display: grid; grid-template-columns: 1.1fr 1fr; gap: 32px; align-items: center; }
+  .shot img { width: 100%; border-radius: 12px; border: 1px solid var(--line); box-shadow: 0 20px 60px rgba(0,0,0,.45); }
+  .steps { counter-reset: s; list-style: none; padding: 0; margin: 0; }
+  .steps li { counter-increment: s; position: relative; padding: 0 0 18px 44px; }
+  .steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 30px; height: 30px; border-radius: 50%;
+                      background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+  .road { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+  .road ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); }
+  .pill { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
+  .pill.done { background: rgba(61,220,151,.15); color: var(--ok); }
+  .pill.now { background: rgba(255,176,61,.15); color: var(--accent2); }
+  .pill.next { background: rgba(154,163,178,.15); color: var(--muted); }
+  code { background: #0b0d11; border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; font-size: 14px; }
+  pre { background: #0b0d11; border: 1px solid var(--line); border-radius: 10px; padding: 16px; overflow-x: auto; }
+  footer { padding: 32px 0 48px; color: var(--muted); font-size: 14px; }
+  @media (max-width: 800px) { .shot { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <span class="tag">Free · open source · runs on your computer</span>
+    <h1>Your band's songs, <span>mixed and mastered</span> in minutes.</h1>
+    <p class="lead">mixmaster splits a song into vocals, drums, bass and the rest, remixes them, and masters the result to
+      streaming loudness without clipping. It can also cut a whole rehearsal recording into separate songs.
+      Nothing is uploaded, and your originals are never touched.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/NadhemKhlij/AutomaticMusicMixAndMasteringAndStems/archive/refs/heads/main.zip">Download for Windows</a>
+      <a class="btn ghost" href="https://github.com/NadhemKhlij/AutomaticMusicMixAndMasteringAndStems">View on GitHub</a>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <h2>What it does</h2>
+    <p class="sub">Every move is measured, explained in plain words, and kept on the safe side.</p>
+    <div class="grid">
+      <div class="card"><div class="icon">🔍</div><h3>Analyze</h3><p>Loudness, clipping and where it happens, hum, tone balance, mono or stereo, silence at the ends.</p></div>
+      <div class="card"><div class="icon">🎚️</div><h3>Stems + remix</h3><p>Demucs splits the song. Each part gets its own EQ and compression, and you choose the balance with sliders.</p></div>
+      <div class="card"><div class="icon">📈</div><h3>Master</h3><p>Glue compression and an oversampled limiter, at −14 LUFS for streaming or −10 for loud, with peaks under −1 dBTP.</p></div>
+      <div class="card"><div class="icon">↔️</div><h3>Mono to stereo</h3><p>Mono recordings get a real stereo image rebuilt from the stems, and still sound right in mono.</p></div>
+      <div class="card"><div class="icon">✂️</div><h3>Split a session</h3><p>Finds the songs in a rehearsal or gig, lets you fix the cuts, and describes each song's tempo, key and energy.</p></div>
+      <div class="card"><div class="icon">🧹</div><h3>Smart cleanup</h3><p>Hiss removed and harsh "s" sounds softened, but only when they're measured, so clean recordings stay untouched.</p></div>
+      <div class="card"><div class="icon">🎧</div><h3>Fair A/B</h3><p>The original and the new version at the same loudness, so you judge the sound and not the volume.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap shot">
+    <div>
+      <h2>One window, no commands</h2>
+      <p class="sub">Add songs, move the sliders, press Go.</p>
+      <ol class="steps">
+        <li><strong>Add songs</strong> or a whole folder.</li>
+        <li><strong>Pick Full or Quick.</strong> Full splits into stems and remixes (about 5 min a song). Quick masters the song as it is (about 2 min).</li>
+        <li><strong>Shape the sound</strong> with sliders for vocals, drums, bass, guitars and keys, brightness, low end and width.</li>
+        <li><strong>Get one final master</strong> as WAV and MP3. The stems, clips and reports go in an <code>extras</code> folder.</li>
+      </ol>
+    </div>
+    <img src="window.png" alt="The mixmaster window: song list, Full or Quick, loudness, sliders and extras">
+  </div>
+</section>
+
+<section>
+  <div class="wrap shot">
+    <img src="split-session.png" alt="The Split a session tab: a list of songs found in a rehearsal with start, end and length">
+    <div>
+      <h2>Rehearsal in, songs out</h2>
+      <p class="sub">Record the whole session and let the tool find the songs.</p>
+      <ol class="steps">
+        <li><strong>Find songs.</strong> Quiet stretches between songs become cuts, and talk under a minute is skipped.</li>
+        <li><strong>Check the list.</strong> Rename songs and nudge cuts. Preview clips beep exactly at each cut.</li>
+        <li><strong>Save.</strong> Each song gets its own file and a one-line description, then you can send them all to the mixer.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Roadmap</h2>
+    <p class="sub">What's built and what's next. <a href="https://github.com/NadhemKhlij/AutomaticMusicMixAndMasteringAndStems/blob/main/ROADMAP.md">Full roadmap →</a></p>
+    <div class="road">
+      <div class="card"><span class="pill done">Done</span>
+        <ul><li>Analyze, master, stems, remix</li><li>Window app with sliders</li><li>One final master + extras</li><li>Split a session</li><li>Mono to stereo</li><li>Cleaner stems (slower, higher-quality model)</li><li>Smart de-noise, only where there's hiss</li><li>De-essing for harsh vocals</li></ul></div>
+      <div class="card"><span class="pill now">Up next</span>
+        <ul><li>Match a reference song</li><li>Style presets: Gentle, Bold, Live, Demo</li></ul></div>
+      <div class="card"><span class="pill next">Planned</span>
+        <ul><li>6-stem mode: guitar and piano</li><li>Listen and A/B in the app</li><li>Batch a whole folder</li><li>Waveform cut editor</li><li>One-click Windows installer</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Get started on Windows</h2>
+    <ol class="steps">
+      <li>Install Python 3.12 and FFmpeg once: <code>winget install -e --id Python.Python.3.12</code> and <code>winget install -e --id Gyan.FFmpeg</code></li>
+      <li><a href="https://github.com/NadhemKhlij/AutomaticMusicMixAndMasteringAndStems/archive/refs/heads/main.zip">Download the ZIP</a> and unzip it.</li>
+      <li>Double-click <code>install.bat</code> once (about 1–2 GB with the separation model).</li>
+      <li>Double-click <code>mixmaster-app.bat</code>.</li>
+    </ol>
+    <p class="sub">On macOS or Linux, or if you prefer the command line:</p>
+<pre>pip install -e ".[stems]"
+mixmaster all "song.mp3"
+mixmaster split "rehearsal.wav"</pre>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">Built by the band dictature with Claude. Powered by <a href="https://ffmpeg.org">FFmpeg</a> and
+    <a href="https://github.com/facebookresearch/demucs">Demucs</a>. Your audio stays on your computer.</div>
+</footer>
+</body>
+</html>
