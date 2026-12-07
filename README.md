@@ -26,6 +26,10 @@ For each song:
 - **Split into stems** (vocals, drums, bass, other) with Demucs.
 - **Mix** from the stems: EQ and compression per stem and a balance you can change (vocals +1.5 dB by default),
   summed in 32-bit float with headroom, then mastered.
+- **Make mono songs stereo**: when the recording is mono (left and right identical), the new mix rebuilds a stereo
+  image from the stems. Vocals, bass and kick stay in the centre, while guitars/keys and the top of the drums are
+  spread out. It stays mono-safe: the added width cancels out when the song is played in mono. It's on by default
+  for mono songs; use the **Width** slider or `--width` to adjust it.
 - Make **A/B clips**: 25 s of the loudest part of the original, then the same 25 s of the new version at the same
   loudness, so you compare the sound and not the volume.
 
@@ -125,6 +129,8 @@ Useful options:
 | `--vocals/--drums/--bass/--other N` | change a stem's level in the mix by N dB |
 | `--stems DIR` | reuse stems you already have (vocals/drums/bass/other.wav) |
 | `--redo-stems` | split again even if stems already exist |
+| `--stereo auto/on/off` | rebuild a stereo image from the stems (auto = only for mono songs) |
+| `--width N` | how wide that stereo image is: 0.5 narrower, 1 default, 1.5 wider |
 | `--ab-start S` / `--ab-length S` | where the A/B clip starts (default: the loudest part) and how long it is (default 25 s) |
 | `--model htdemucs_ft` | slower Demucs model, slightly cleaner stems |
 | `-o DIR` | output folder |
@@ -150,8 +156,9 @@ Sound:
   out nearly empty. The tool tells you when that happens.
 - Denoising isn't automatic, because it easily dulls guitars. The report says if the song has quiet gaps where
   noise could be measured.
-- A **mono** recording (left and right identical) can't be made wide by mastering. The report flags it. A Full run
-  with stems is the way to rebuild a stereo image.
+- A **mono** recording (left and right identical) can't be made wide by mastering alone. The report flags it, and
+  a Full run rebuilds the stereo image from the stems automatically. After mixing, the tool prints the width it
+  reached: L/R correlation (1 = mono) and how much quieter the mix gets in mono.
 
 ## Tests
 

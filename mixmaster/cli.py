@@ -12,7 +12,7 @@ from pathlib import Path
 from . import __version__
 from .analyze import analyze, format_report
 from .audio import FFmpegError
-from .process import (STEM_NAMES, ab_clip, demucs_available, find_stems, master_to, mix_stems, prepare,
+from .process import (STEM_NAMES, ab_clip, demucs_available, find_stems, is_mono, master_to, mix_stems, prepare,
                       separate)
 
 
@@ -133,15 +133,28 @@ def _balance(args) -> dict[str, float]:
     return {n: getattr(args, n) for n in STEM_NAMES if getattr(args, n) is not None}
 
 
+def _mix(args, song: Path, stems: dict, work: Path):
+    widen = args.stereo == "on" or (args.stereo == "auto" and is_mono(song))
+    if widen:
+        say("The song is mono: rebuilding a stereo image (vocals and bass centred, guitars/keys and drums wide)..."
+            if args.stereo == "auto" else "Widening the stereo image...")
+    info = mix_stems(stems, work, _balance(args), widen=widen, width=args.width)
+    for n in info.notes:
+        say(f"  note: {n}")
+    if info.stereo:
+        st = info.stereo
+        say(f"  stereo: L/R correlation {st['correlation']} (1 = mono), side {st['side_db']} dB under the middle, "
+            f"{st['mono_drop_db']} dB quieter in mono")
+    return info
+
+
 def cmd_mix(args) -> int:
     song = args.song
     folder = out_folder(song, args.out)
     stems = _get_stems(args, song, folder)
     say("Mixing the stems...")
     with tempfile.TemporaryDirectory() as tmp:
-        info = mix_stems(stems, Path(tmp), _balance(args))
-        for n in info.notes:
-            say(f"  note: {n}")
+        info = _mix(args, song, stems, Path(tmp))
         made = _master(info.path, song, folder, "mix master", args, profile="light")
     final = promote(made, folder, song, "mix master", args.lufs[0])
     _done(made, final)
@@ -168,9 +181,7 @@ def cmd_all(args) -> int:
         stems = _get_stems(args, song, folder)
         made += list(stems.values())
         with tempfile.TemporaryDirectory() as tmp:
-            info = mix_stems(stems, Path(tmp), _balance(args))
-            for n in info.notes:
-                say(f"  note: {n}")
+            info = _mix(args, song, stems, Path(tmp))
             made += _master(info.path, song, folder, "mix master", args, profile="light")
             final_label = "mix master"
     else:
@@ -270,6 +281,10 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--redo-stems", action="store_true", help="split again even if stems already exist")
 
     def balance_args(sp):
+        sp.add_argument("--stereo", choices=["auto", "on", "off"], default="auto",
+                        help="rebuild a stereo image from the stems: auto = only for mono songs (default)")
+        sp.add_argument("--width", type=float, default=1.0,
+                        help="how wide, when stereo is rebuilt: 0.5 = narrower, 1 = default, 1.5 = wider")
         for n in STEM_NAMES:
             sp.add_argument(f"--{n}", type=float, help=f"dB change for {n} in the mix" +
                             (" (default +1.5)" if n == "vocals" else ""))
