@@ -110,3 +110,63 @@ def test_all_quick_mode_layout_and_mono_note(tmp_path):
     assert (out / "extras" / "mono - master -10 LUFS.mp3").exists()
     report = (out / "extras" / "report.txt").read_text(encoding="utf-8")
     assert "mono" in report
+
+
+def _mono_stems(tmp_path):
+    stems = tmp_path / "stems"
+    stems.mkdir()
+    exprs = {
+        "vocals": "0.3*sin(2*PI*440*t)*(0.5+0.5*sin(2*PI*0.3*t))",
+        "drums": "0.6*(random(0)-0.5)*exp(-20*mod(t,0.5))+0.4*sin(2*PI*60*t)*exp(-30*mod(t,0.5))",
+        "bass": "0.4*sin(2*PI*55*t)",
+        "other": "0.25*sin(2*PI*220*t)+0.2*sin(2*PI*330*t)+0.15*sin(2*PI*1320*t)+0.05*(random(1)-0.5)",
+    }
+    for n in STEM_NAMES:
+        # Same signal on both channels = a mono recording.
+        make(stems / f"{n}.wav", f"{exprs[n]}|{exprs[n]}", 15)
+    return stems
+
+
+def test_mono_stems_get_a_mono_safe_stereo_image(tmp_path):
+    from mixmaster.process import find_stems, mix_stems, stereo_stats
+    stems = find_stems(_mono_stems(tmp_path))
+    for d in "abc":
+        (tmp_path / d).mkdir()
+    flat = mix_stems(stems, tmp_path / "a")
+    wide = mix_stems(stems, tmp_path / "b", widen=True)
+    assert stereo_stats(flat.path)["correlation"] > 0.99
+    st = wide.stereo
+    assert 0.5 < st["correlation"] < 0.97, st
+    assert st["mono_drop_db"] > -1.5, st  # still fine in mono
+    assert st["side_db"] < -6, st
+    wider = mix_stems(stems, tmp_path / "c", widen=True, width=2)
+    assert wider.stereo["correlation"] < st["correlation"]
+    # Low end stays centred: below 150 Hz left and right are the same.
+    import numpy as np
+    from mixmaster.audio import decode
+    x = decode(wide.path).astype(np.float64)
+    spec_side = np.abs(np.fft.rfft(x[:, 0] - x[:, 1]))
+    spec_mid = np.abs(np.fft.rfft(x[:, 0] + x[:, 1]))
+    f = np.fft.rfftfreq(len(x), 1 / 44100)
+    low = (f > 30) & (f < 150)
+    assert spec_side[low].sum() < 0.05 * spec_mid[low].sum()
+
+
+def test_mix_command_widens_only_mono_songs(tmp_path):
+    stems = _mono_stems(tmp_path)
+    mono_song = make(tmp_path / "mono.wav", "0.3*sin(2*PI*220*t)|0.3*sin(2*PI*220*t)", 15)
+    stereo_song = make(tmp_path / "stereo.wav", "0.3*sin(2*PI*220*t)|0.3*sin(2*PI*331*t)", 15)
+    for song, expect_wide in ((mono_song, True), (stereo_song, False)):
+        out = tmp_path / f"out-{song.stem}"
+        assert main(["mix", str(song), "-o", str(out), "--stems", str(stems), "--lufs", "-14", "--format", "wav",
+                     "--no-ab"]) == 0
+        x = measure(out / f"{song.stem} - final master (-14 LUFS).wav")
+        from mixmaster.process import stereo_stats
+        corr = stereo_stats(out / f"{song.stem} - final master (-14 LUFS).wav")["correlation"]
+        assert (corr < 0.97) == expect_wide, (song, corr)
+        assert x.true_peak <= -0.9
+    out = tmp_path / "forced-off"
+    assert main(["mix", str(mono_song), "-o", str(out), "--stems", str(stems), "--lufs", "-14", "--format", "wav",
+                 "--no-ab", "--stereo", "off"]) == 0
+    from mixmaster.process import stereo_stats
+    assert stereo_stats(out / "mono - final master (-14 LUFS).wav")["correlation"] > 0.99
