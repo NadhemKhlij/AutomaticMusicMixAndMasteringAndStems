@@ -10,14 +10,10 @@ What mixmaster does today, and what's coming next. Order = priority. Want someth
 - **Tidy output**: one final master per song, with everything else in `extras/`.
 - **Split a session**: cut a rehearsal or gig into songs, with an editable cut list, preview clips, and tempo, key
   and energy for each song.
-- **Make mono songs stereo** (PR #4): a mono-safe stereo image rebuilt from the stems, with a Width slider.
-
-## In progress
-
-- **Cleaner stems**: an optional slower, higher-quality separation model (`htdemucs_ft`, plus more shifts) for
-  cleaner vocals and fewer artefacts, at about 4x the time.
-- **Smarter cleanup**: de-noise only when the song really has hiss (measured in its quiet parts), and a de-esser
-  that softens harsh "s" sounds on the vocal stem.
+- **Make mono songs stereo**: a mono-safe stereo image rebuilt from the stems, with a Width slider.
+- **Cleaner stems**: an optional slower, higher-quality separation model (`htdemucs_ft`, averaged twice).
+- **Smarter cleanup**: de-noise only when hiss is measured in the quiet moments, and a split-band de-esser that
+  turns down harsh "s" sounds on the vocal stem only when they measure harsh.
 
 ## Planned
 

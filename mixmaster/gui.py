@@ -38,6 +38,10 @@ class Settings:
     trim: bool = False
     dehum: str = "off"  # off, 50, 60
     redo_stems: bool = False
+    stereo: bool = True  # rebuild stereo for mono songs
+    cleanup: bool = True  # de-noise and de-ess, each only when measured
+    best_stems: bool = False  # slower, cleaner stem model
+    width: float = 1.0
     artist: str = "dictature"
     last_folder: str = ""
     songs: list[str] = field(default_factory=list)
@@ -68,6 +72,11 @@ def build_args(song: str, s: Settings) -> list[str]:
             args += [f"--{name}", f"{getattr(s, name):g}"]
         if s.redo_stems:
             args.append("--redo-stems")
+        args += ["--stereo", "auto" if s.stereo else "off"]
+        if s.best_stems:
+            args += ["--stem-quality", "best"]
+        if s.stereo and s.width != 1.0:
+            args += ["--width", f"{s.width:g}"]
     targets = [t for t, on in ((-14, s.streaming), (-10, s.loud)) if on] or [-14]
     args += ["--lufs", *[str(t) for t in targets]]
     formats = [f for f, on in (("wav", s.wav), ("mp3", s.mp3)) if on] or ["mp3"]
@@ -78,6 +87,8 @@ def build_args(song: str, s: Settings) -> list[str]:
         args += ["--low", f"{s.low:g}"]
     if s.trim:
         args.append("--trim")
+    mode = "auto" if s.cleanup else "off"
+    args += ["--denoise", mode, "--deess", mode]
     if s.dehum in ("50", "60"):
         args += ["--dehum", s.dehum]
     if s.artist.strip():
@@ -194,6 +205,24 @@ class App:
                      state="readonly").grid(row=0, column=3, sticky="w", padx=4)
         ttk.Label(box, text="Artist:").grid(row=0, column=4, sticky="e", padx=(12, 0))
         ttk.Entry(box, textvariable=self.artist, width=16).grid(row=0, column=5, sticky="w", padx=4)
+        self.stereo = tk.BooleanVar(value=self.s.stereo)
+        self.width = tk.DoubleVar(value=self.s.width)
+        self.stereo_box = ttk.Checkbutton(box, text="Make mono songs stereo", variable=self.stereo,
+                                          command=self.update_state)
+        self.stereo_box.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(box, text="Width:").grid(row=1, column=1, sticky="e", pady=(6, 0))
+        self.width_scale = ttk.Scale(box, from_=0.25, to=2.0, variable=self.width, length=140,
+                                     command=lambda _v: self.show_width())
+        self.width_scale.grid(row=1, column=2, columnspan=2, sticky="w", pady=(6, 0))
+        self.width_label = ttk.Label(box, width=6)
+        self.width_label.grid(row=1, column=4, sticky="w", pady=(6, 0))
+        self.show_width()
+        self.cleanup = tk.BooleanVar(value=self.s.cleanup)
+        self.best = tk.BooleanVar(value=self.s.best_stems)
+        ttk.Checkbutton(box, text="Remove hiss and harsh 's' (only when measured)",
+                        variable=self.cleanup).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.best_box = ttk.Checkbutton(box, text="Cleaner stems (about 8x slower)", variable=self.best)
+        self.best_box.grid(row=2, column=3, columnspan=3, sticky="w", pady=(6, 0))
 
         # --- Go
         bar = ttk.Frame(main)
@@ -233,6 +262,15 @@ class App:
         for key in STEMS:
             self.sliders[key][1].state(["!disabled"] if full else ["disabled"])
         self.redo_box.state(["!disabled"] if full else ["disabled"])
+        self.stereo_box.state(["!disabled"] if full else ["disabled"])
+        self.best_box.state(["!disabled"] if full else ["disabled"])
+        on = full and self.stereo.get()
+        self.width_scale.state(["!disabled"] if on else ["disabled"])
+
+    def show_width(self) -> None:
+        v = round(self.width.get() * 4) / 4
+        self.width.set(v)
+        self.width_label.config(text=f"{v * 100:.0f}%")
 
     def add_songs(self) -> None:
         from tkinter import filedialog
@@ -277,6 +315,8 @@ class App:
         s.streaming, s.loud = self.streaming.get(), self.loud.get()
         s.wav, s.mp3 = self.wav.get(), self.mp3.get()
         s.trim, s.redo_stems = self.trim.get(), self.redo.get()
+        s.stereo, s.width = self.stereo.get(), round(self.width.get() * 4) / 4
+        s.cleanup, s.best_stems = self.cleanup.get(), self.best.get()
         s.dehum, s.artist = self.dehum.get(), self.artist.get()
         s.songs = list(self.songs.get(0, "end"))
         return s
