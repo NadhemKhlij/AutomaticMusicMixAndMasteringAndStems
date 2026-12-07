@@ -27,6 +27,8 @@ class Report:
     lead_in_s: float  # time before sound starts
     tail_s: float  # time after sound ends
     quiet_gap_found: bool
+    hiss_db: float = -120.0  # 4-16 kHz level in the quietest moments
+    hiss_found: bool = False
     findings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -123,11 +125,14 @@ def analyze(path: Path) -> Report:
 
     corr = float(np.corrcoef(x[:, 0], x[:, 1])[0, 1]) if x[:, 0].std() and x[:, 1].std() else 1.0
 
+    from .cleanup import measure_hiss
+    hiss = measure_hiss(x, sr)
     rep = Report(
         path=str(path), duration_s=round(len(x) / sr, 2), loudness=loud,
         samples_over_full_scale=over, flat_top_runs=runs, clipped_sections=sections[:5],
         band_db=bands, hum_db=_hum(mono, sr), stereo_correlation=round(corr, 2),
         lead_in_s=round(lead, 2), tail_s=round(tail, 2), quiet_gap_found=quiet_gap,
+        hiss_db=hiss.level_db, hiss_found=hiss.found,
     )
     rep.findings = describe(rep)
     return rep
@@ -155,8 +160,12 @@ def describe(r: Report) -> list[str]:
         out.append("Possible mains hum at " + ", ".join(f"{f} Hz" for f in hum) + ". Consider --dehum.")
     else:
         out.append("No mains hum found.")
-    if not r.quiet_gap_found:
-        out.append("No quiet gaps, so background noise can't be measured; denoising is left off.")
+    if r.hiss_found:
+        out.append(f"Hiss in the quiet moments ({r.hiss_db:.0f} dB): de-noise will remove it.")
+    elif not r.quiet_gap_found:
+        out.append("No hiss found, though the song has few quiet moments to hear it in; de-noise stays off.")
+    else:
+        out.append("No hiss worth removing; de-noise stays off.")
     b = r.band_db
     if b:
         low_mid = max(b.get("120-250", -99), b.get("250-500", -99))

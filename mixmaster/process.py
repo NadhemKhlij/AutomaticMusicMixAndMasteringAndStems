@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import shutil
 import subprocess
 import sys
@@ -76,10 +77,31 @@ def dehum_filters(mains: int) -> list[str]:
 # --------------------------------------------------------------------------- mastering
 
 def prepare(src: Path, work: Path, profile: str = "repair", eq: bool = True, bright: float = 0.0,
-            low: float = 0.0, dehum: int | None = None, trim: tuple[float, float] | None = None) -> Path:
-    """Gain to the working level, then EQ and glue compression, rendered to float (no clipping)."""
+            low: float = 0.0, dehum: int | None = None, trim: tuple[float, float] | None = None,
+            denoise: str = "off", deess: str = "off", notes: list[str] | None = None) -> Path:
+    """Gain to the working level, then EQ and glue compression, rendered to float (no clipping).
+
+    denoise: "auto" removes hiss only if it is measured in the quiet moments, "on" always, "off" never.
+    deess: "on" adds a gentle de-esser on the whole mix (on stems, the vocal-only de-esser is better).
+    """
+    from .cleanup import Hiss, deess as deess_file, denoise_filter, hiss_of
+    if deess == "on":
+        # Whole mix: a gentler target than on a vocal stem, so cymbals keep most of their sparkle.
+        deessed = work / "deessed.wav"
+        deess_file(src, deessed, target_db=-8.0, max_cut_db=6.0)
+        src = deessed
     start = measure(src)
-    pre = [f"volume={WORKING_LUFS - start.integrated:.2f}dB"]
+    pre = []
+    if denoise != "off":
+        hiss = hiss_of(src)
+        if denoise == "on" and not hiss.found:
+            hiss = Hiss(True, hiss.level_db, hiss.flatness, hiss.floor_db)
+        if notes is not None:
+            notes.append(hiss.describe())
+        if hiss.found:
+            pre.append(denoise_filter(hiss))  # before the gain change: the floor was measured at this level
+    pre.append(f"volume={WORKING_LUFS - start.integrated:.2f}dB")
+
     if trim:
         begin, end = trim
         pre.insert(0, f"atrim=start={begin:.3f}:end={end:.3f},asetpts=PTS-STARTPTS")
@@ -142,8 +164,19 @@ def demucs_available() -> bool:
     return importlib.util.find_spec("demucs") is not None
 
 
-def separate(src: Path, out_dir: Path, model: str = "htdemucs", device: str | None = None) -> dict[str, Path]:
-    """Split a song into vocals, drums, bass and other with Demucs. Runs locally."""
+STEM_QUALITY = {
+    "fast": {"model": "htdemucs", "shifts": 1},  # about 4 min for a 6.5 min song on a laptop CPU
+    "best": {"model": "htdemucs_ft", "shifts": 2},  # fine-tuned model, averaged twice: cleaner, about 8x slower
+}
+STEMS_INFO = "stems.json"
+
+
+def separate(src: Path, out_dir: Path, model: str = "htdemucs", device: str | None = None,
+             shifts: int = 1) -> dict[str, Path]:
+    """Split a song into vocals, drums, bass and other with Demucs. Runs locally.
+
+    `shifts` > 1 runs the model several times on slightly shifted audio and averages: fewer artefacts, slower.
+    """
     if not demucs_available():
         raise RuntimeError("Demucs is not installed. Run: pip install \"mixmaster[stems]\" "
                            "(or: pip install demucs soundfile)")
@@ -151,6 +184,8 @@ def separate(src: Path, out_dir: Path, model: str = "htdemucs", device: str | No
     ffmpeg_bin()  # fails early with install help, and puts a winget FFmpeg on PATH for Demucs
     cmd = [sys.executable, "-m", "demucs", "-n", model, "-o", str(out_dir), "--filename",
            "{stem}.{ext}"]
+    if shifts > 1:
+        cmd += ["--shifts", str(shifts)]
     if device:
         cmd += ["-d", device]
     cmd.append(str(src))
@@ -169,7 +204,16 @@ def separate(src: Path, out_dir: Path, model: str = "htdemucs", device: str | No
         shutil.move(str(p), dst)
         final[name] = dst
     shutil.rmtree(folder, ignore_errors=True)
+    (out_dir / STEMS_INFO).write_text(json.dumps({"model": model, "shifts": shifts}), encoding="utf-8")
     return final
+
+
+def stems_made_with(folder: Path) -> dict:
+    """How existing stems were made. Stems from before this was recorded were made with the fast setting."""
+    try:
+        return json.loads((folder / STEMS_INFO).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return dict(STEM_QUALITY["fast"])
 
 
 def find_stems(folder: Path) -> dict[str, Path] | None:
@@ -237,12 +281,13 @@ def stereo_stats(path: Path) -> dict[str, float]:
 
 
 def mix_stems(stems: dict[str, Path], work: Path, balance: dict[str, float] | None = None,
-              widen: bool = False, width: float = 1.0) -> MixInfo:
+              widen: bool = False, width: float = 1.0, deess: str = "auto") -> MixInfo:
     """EQ and compress each stem, sum in float with headroom. Balance values are dB offsets per stem.
 
     widen=True rebuilds a stereo image (for mono recordings): vocals and bass stay centred, the "other" stem
     (guitars, keys) and the top of the drums are spread out. `width` scales the spread (0 = none, 2 = double).
     """
+    from .cleanup import deess as deess_file, sibilance_of
     bal = {**DEFAULT_BALANCE, **(balance or {})}
     inputs, chains, labels, levels, notes = [], [], [], {}, []
     for i, name in enumerate(STEM_NAMES):
@@ -253,6 +298,16 @@ def mix_stems(stems: dict[str, Path], work: Path, balance: dict[str, float] | No
         if lvl < -35:
             notes.append(f"The {name} stem is nearly empty ({lvl:.0f} LUFS); that part is probably blended "
                          "into the other stems, so changing it has little effect.")
+        if name == "vocals" and deess != "off" and lvl >= -35:
+            sib = sibilance_of(p)
+            if deess == "on" or sib.harsh:
+                p = work / "vocals.deessed.wav"
+                most = deess_file(stems[name], p)
+                inputs[-1] = str(p)
+                notes.append((sib.describe() if deess == "auto" else "De-essing the vocals.")
+                             + f" (up to {most:.0f} dB on the 's' sounds)")
+            else:
+                notes.append(sib.describe())
         chain = ",".join(STEM_CHAINS[name] + [f"volume={bal[name]:.2f}dB"])
         if widen and name in WIDEN and width > 0:
             chains.append(f"[{i}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,{chain}[p{i}]")
